@@ -5,7 +5,7 @@ Vargo ships as a single standalone command-line binary with no background servic
 ## Prerequisites
 
 - An installed Cargo and Rust toolchain (`cargo` and `rustc` on `PATH`).
-- 64-bit Linux, macOS, or Windows.
+- 64-bit Linux (`x86_64`, `aarch64` — verified), macOS (`arm64`, `x86_64` — implemented, CI matrix configured, pending cross-OS runner verification), or Windows (`x86_64` — implemented, CI matrix configured, pending cross-OS runner verification).
 - Optional: a fast linker (`wild`, `mold`, `ld.lld`, or `ld.gold`) on `PATH` for faster link steps.
 
 ## Install with Cargo

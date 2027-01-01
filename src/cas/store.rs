@@ -7,9 +7,7 @@ use crate::cas::link::{
     validate_hex_digest,
 };
 use crate::cas::manifest::{serialize_manifest, BlobRef, CachedEntry, EnvDep, ExtraDep};
-use crate::cas::{
-    compute_env_variant_key, normalize_tokens, redact_depfile_env_values, write_envkeys_file,
-};
+use crate::cas::{normalize_tokens, purge_entry, redact_depfile_env_values, register_env_variant};
 use crate::db::CasDb;
 use std::collections::BTreeMap;
 use std::fs;
@@ -122,14 +120,17 @@ pub fn store_entry(
     .into_bytes();
 
     let wire = serialize_manifest(&entry)?;
-    // When `# env-dep:` variables exist, store under a variant key indexed by `<base_key>.envkeys`
-    // so toggling env values hits each variant without churning or purging blobs (`N3`).
+    // When `# env-dep:` variables exist, store under a bounded variant key indexed by
+    // `<base_key>.envkeys` (`MAX_ENV_VARIANTS`), evicting oldest variants if exceeded (`N3`, `R1`).
     let storage_key = if entry.env_deps.is_empty() {
         ctx.key.clone()
     } else {
         let env_names: Vec<String> = entry.env_deps.iter().map(|e| e.name.clone()).collect();
-        let merged = write_envkeys_file(cas_dir, &ctx.key, &env_names)?;
-        compute_env_variant_key(&ctx.key, &merged)
+        let (variant_key, evicted) = register_env_variant(cas_dir, &ctx.key, &env_names)?;
+        for old_key in evicted {
+            purge_entry(cas_dir, db, &old_key);
+        }
+        variant_key
     };
     let manifest_rel = format!("entries/{storage_key}.manifest");
     let manifest_dst = cas_dir.join(&manifest_rel);

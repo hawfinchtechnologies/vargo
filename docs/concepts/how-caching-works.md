@@ -34,7 +34,11 @@ Crates often embed files outside `src/` using macros like `include_bytes!` or `i
 - Every additional tracked file path and its content digest.
 - Every `# env-dep:` variable name and a cryptographic digest of its value (raw values are never stored in cache manifests).
 
-On a subsequent cache hit, Vargo re-hashes every recorded extra file and re-verifies every tracked environment dependency against the current process environment before restoring artifacts. If any embedded file or `rustc-env` value changed or was removed, the entry is treated as a cache miss and the crate is freshly compiled.
+On a subsequent cache hit, Vargo re-hashes every recorded extra file and re-verifies every tracked environment dependency against the current process environment before restoring artifacts. If any embedded file or `rustc-env` value changed or was removed, the entry is treated as a cache miss and the crate is freshly compiled. To prevent volatile build values (such as per-second timestamps) from growing the cache without bound, Vargo caps tracked environment variants per base key at 8 (evicting the oldest variant automatically) and sweeps orphaned variant index files during `vargo gc`.
+
+## Primary-crate incremental preservation
+
+In default dev mode (`inc=primary`), Vargo leaves Cargo's incremental compilation enabled for your active primary workspace crate (running it directly under RAM Guard) while stripping incremental flags from non-primary dependency crates so 95–98% of a workspace hits the shared Hardlink CAS cleanly. Pass `--fast-dev` (`inc=off`) to cache 100% of crates including the primary crate.
 
 ## Native system library passthrough
 

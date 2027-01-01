@@ -134,7 +134,7 @@ fn h3_e2e_build_rs_rustc_env_change_invalidates_cache() {
 
     // First build caches STAMP_ALPHA.
     let b1 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 1");
@@ -163,7 +163,7 @@ fn h3_e2e_build_rs_rustc_env_change_invalidates_cache() {
     fs::remove_dir_all(ws.join("target")).unwrap();
 
     let b2 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 2");
@@ -278,14 +278,14 @@ fn concurrent_vargo_builds_sharing_one_cas_succeed_without_corruption() {
     create_sample_workspace(&ws2);
 
     let c1 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws1)
         .output();
     let ws2_clone = ws2.clone();
     let cas_clone = cas.clone();
     let t2 = std::thread::spawn(move || {
         Command::new(vargo_bin())
-            .args(["build", "--cas", cas_clone.to_str().unwrap()])
+            .args(["build", "--fast-dev", "--cas", cas_clone.to_str().unwrap()])
             .current_dir(&ws2_clone)
             .output()
             .expect("parallel build 2")
@@ -312,7 +312,7 @@ fn concurrent_vargo_builds_sharing_one_cas_succeed_without_corruption() {
     let c_a = cas.clone();
     let h1 = std::thread::spawn(move || {
         Command::new(vargo_bin())
-            .args(["build", "--cas", c_a.to_str().unwrap()])
+            .args(["build", "--fast-dev", "--cas", c_a.to_str().unwrap()])
             .current_dir(&w1)
             .output()
             .expect("race build 1")
@@ -321,7 +321,7 @@ fn concurrent_vargo_builds_sharing_one_cas_succeed_without_corruption() {
     let c_b = cas.clone();
     let h2 = std::thread::spawn(move || {
         Command::new(vargo_bin())
-            .args(["build", "--cas", c_b.to_str().unwrap()])
+            .args(["build", "--fast-dev", "--cas", c_b.to_str().unwrap()])
             .current_dir(&w2)
             .output()
             .expect("race build 2")

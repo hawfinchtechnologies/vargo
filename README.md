@@ -4,10 +4,13 @@
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-teal.svg)](CHANGELOG.md)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-indigo.svg)](docs/getting-started/install.md)
+[![Linux](https://img.shields.io/badge/Linux-verified-brightgreen.svg)](docs/getting-started/install.md)
+[![macOS & Windows](https://img.shields.io/badge/macOS%20%7C%20Windows-implemented%20(CI%20pending)-yellow.svg)](docs/getting-started/install.md)
 [![Zero Telemetry](https://img.shields.io/badge/telemetry-none%20(100%25%20local)-green.svg)](docs/security.md)
 
-Vargo is a single-binary (~1.8 MiB), daemon-free drop-in accelerator for Cargo workspaces. Replace `cargo` with `vargo` to get live out-of-memory protection, a verified zero-copy hardlink artifact cache, automatic cold-build tuning, automatic fast-linker wiring, and diff-aware workspace testing — with zero `Cargo.toml` edits, zero background services, and zero network calls.
+Vargo is a single-binary (~1.9 MiB), daemon-free drop-in accelerator for Cargo workspaces. Replace `cargo` with `vargo` to get live out-of-memory protection, a verified zero-copy hardlink artifact cache, automatic cold-build tuning, automatic fast-linker wiring, and diff-aware workspace testing — with zero `Cargo.toml` edits, zero background services, and zero network calls.
+
+> **Scope & Safety:** Vargo is built for developer laptops, low-RAM CI runners, and multi-worktree / AI-agent workflows. For production release builds, use `vargo build --release --strict` or `VARGO_DISABLE=1`. **If anything ever looks unexpected, run `VARGO_DISABLE=1 vargo ...` to bypass immediately.**
 
 ```bash
 cargo install vargo
@@ -64,13 +67,14 @@ Measured live with the stripped `vargo` v0.1.0 release binary on Linux (`x86_64`
 
 ### 2. Incremental 1-Line Edit Rebuild (`BurntSushi/ripgrep`)
 
-Editing one line in `crates/core/main.rs` on an already-warm `target/` directory highlights the tradeoff between non-incremental cross-worktree caching and Cargo's incremental compilation:
+Editing one line in `crates/core/main.rs` on an already-warm `target/` directory (3-run median):
 
 | Edit-Rebuild Mode | Rebuild Time | Peak RAM | Notes |
 |---|---:|---:|---|
-| Vanilla `cargo build` (incremental) | **0.30 s** | 407 MiB | Baseline Cargo incremental compile |
-| `vargo build` (default, `CARGO_INCREMENTAL=0`) | 1.85 s | 443 MiB | Full crate recompile for portable CAS keys |
-| `vargo build --strict` (incremental preserved) | **0.34 s** | 434 MiB | **Recommended for tight single-crate edit loops** |
+| Vanilla `cargo build` (incremental) | **0.27 s** | 424 MiB | Baseline Cargo incremental compile |
+| `vargo build` (default, `inc=primary`) | **0.32 s** | **417 MiB** | Primary crate stays incremental; deps hit Hardlink CAS |
+| `vargo build --strict` (`inc=on`) | **0.33 s** | 419 MiB | Project flags and incremental preserved verbatim |
+| `vargo build --fast-dev` (`inc=off`) | 0.89 s | 483 MiB | 100% CAS-cached (primary + deps) for CI / clean worktrees |
 
 ### 3. Multi-Worktree Disk Dedup & `cargo bench` Highlights
 
@@ -95,6 +99,11 @@ python3 bench/bench_real_repo.py
 
 ---
 
+## Vargo vs sccache — When to Use Each
+
+- **Use Vargo** on local developer laptops, low-RAM CI runners, and multi-worktree / AI-agent workflows where you want zero-copy hardlinks across `target/` folders, live RAM Guard OOM prevention, automatic fast-linker wiring, and zero background daemon or server setup.
+- **Use sccache** when your team needs a **shared remote cache** backed by S3, GCS, Azure Blob, or Redis across multiple developers and CI machines.
+
 ## Comparison with Existing Tools
 
 | Capability | Vargo | kache | sccache | Hurry | cargo-sweep |
@@ -114,12 +123,12 @@ python3 bench/bench_real_repo.py
 
 Vargo never modifies `Cargo.toml` or `Cargo.lock`. Choose the profile behavior per invocation:
 
-| Mode | Command | Concurrency | Debug Info | Linker & Cache |
+| Mode | Command | Concurrency | Debug Info & Incremental | Linker & Cache |
 |---|---|---|---|---|
-| **Default** | `vargo build` | Smart cap (`min(6, RAM slots)`) | `line-tables-only` (keeps stack file:line) | Auto fast linker + Hardlink CAS |
-| **Fast Dev** | `vargo build --fast-dev` | Tight cap (`min(4, RAM slots)`) | `debuginfo=0` (lowest RAM & disk) | Auto fast linker + Hardlink CAS |
-| **Strict** | `vargo build --strict` | Live RAM Guard only | Project default untouched | Auto fast linker + Hardlink CAS |
-| **Release / Bench** | `vargo build --release` / `vargo bench` | Live RAM Guard only | Project release profile untouched | Auto fast linker + Hardlink CAS |
+| **Default** | `vargo build` | Smart cap (`min(6, RAM slots)`) | `line-tables-only`, primary incremental (`inc=primary`) | Auto fast linker + Hardlink CAS (deps) |
+| **Fast Dev** | `vargo build --fast-dev` | Tight cap (`min(4, RAM slots)`) | `debuginfo=0`, `inc=off` (lowest RAM & disk) | Auto fast linker + 100% Hardlink CAS |
+| **Strict** | `vargo build --strict` | Live RAM Guard only | Project default untouched (`inc=on`) | Auto fast linker + Hardlink CAS |
+| **Release / Bench** | `vargo build --release` / `vargo bench` | Live RAM Guard only | Project release profile untouched (`inc=off`) | Auto fast linker + Hardlink CAS |
 | **Bypass** | `VARGO_DISABLE=1 vargo build` | Vanilla Cargo | Vanilla Cargo | Disabled (instant kill switch) |
 
 Pass `--no-fast-linker` to keep your default system linker, `-j N` to override Cargo's concurrency explicitly, or `+toolchain` (for example `vargo +nightly build`) to select a rustup toolchain. Vargo honors the `CARGO` environment variable and automatically preserves project `rustflags` configured in `.cargo/config.toml`.
@@ -140,7 +149,15 @@ cd vargo
 cargo install --path .
 ```
 
-Prebuilt release archives for Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`), and Windows (`x86_64`) are also published on GitHub Releases.
+### Platform Support
+
+| Platform | Architectures | Status |
+|---|---|---|
+| **Linux** | `x86_64`, `aarch64` | **Verified** (full test suite & multi-repo benchmarks) |
+| **macOS** | `arm64`, `x86_64` | **Implemented** (CI matrix configured, pending cross-OS runner verification) |
+| **Windows** | `x86_64` | **Implemented** (CI matrix configured, pending cross-OS runner verification) |
+
+Prebuilt release archive targets for Linux, macOS, and Windows are configured in CI.
 
 ### Verify Your Machine
 

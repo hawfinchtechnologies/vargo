@@ -15,9 +15,9 @@ fn e2e_cold_warm_hardlink_cas_and_cli_commands() {
     let cas = tmp.path().join("cas");
     create_sample_workspace(&ws);
 
-    // 1. Cold build populates CAS.
+    // 1. Cold build populates CAS (--fast-dev caches 100% of crates including primary).
     let cold = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("cold build");
@@ -28,8 +28,8 @@ fn e2e_cold_warm_hardlink_cas_and_cli_commands() {
     );
     let cold_err = String::from_utf8_lossy(&cold.stderr);
     assert!(
-        cold_err.contains("misses=2"),
-        "expected 2 misses: {cold_err}"
+        cold_err.contains("misses=2") && cold_err.contains("inc=off"),
+        "expected 2 misses and inc=off: {cold_err}"
     );
 
     // Verify compiled binary runs.
@@ -40,7 +40,7 @@ fn e2e_cold_warm_hardlink_cas_and_cli_commands() {
     // 2. Clean target/ and run warm rebuild -> 100% CAS hits.
     fs::remove_dir_all(ws.join("target")).unwrap();
     let warm = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("warm build");
@@ -136,7 +136,7 @@ fn test_sec_001_e2e_corrupted_blob_auto_recovers_via_fresh_compile() {
     create_sample_workspace(&ws);
 
     let cold = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("cold build");
@@ -163,7 +163,7 @@ fn test_sec_001_e2e_corrupted_blob_auto_recovers_via_fresh_compile() {
 
     fs::remove_dir_all(ws.join("target")).unwrap();
     let recover = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("recovery build");
@@ -205,7 +205,7 @@ fn test_sec_008_include_bytes_depfile_invalidation() {
 
     // First build caches version-one.
     let b1 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 1");
@@ -221,7 +221,7 @@ fn test_sec_008_include_bytes_depfile_invalidation() {
 
     // Must be a cache MISS and produce version-two!
     let b2 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 2");
@@ -236,6 +236,78 @@ fn test_sec_008_include_bytes_depfile_invalidation() {
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&r2.stdout).trim(), "version-two");
+}
+
+#[test]
+fn e2e_default_mode_caches_deps_and_preserves_primary_incremental() {
+    let tmp = EphemeralDir::new("e2e_inc_primary");
+    let dep = tmp.path().join("dep_lib");
+    let app = tmp.path().join("app");
+    let cas = tmp.path().join("cas");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::create_dir_all(app.join("src")).unwrap();
+
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"dep_lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.rs"), "pub fn val() -> u32 { 7 }\n").unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ndep_lib = {{ path = \"{}\" }}\n",
+            dep.to_string_lossy().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        app.join("src/main.rs"),
+        "fn main() { println!(\"{}\", dep_lib::val()); }\n",
+    )
+    .unwrap();
+
+    let cold = Command::new(vargo_bin())
+        .args(["build", "--cas", cas.to_str().unwrap()])
+        .current_dir(&app)
+        .output()
+        .expect("default cold");
+    assert!(
+        cold.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cold.stderr)
+    );
+    let cold_err = String::from_utf8_lossy(&cold.stderr);
+    assert!(
+        cold_err.contains("mode=default")
+            && cold_err.contains("inc=primary")
+            && cold_err.contains("misses=1"),
+        "expected default inc=primary with 1 dep miss: {cold_err}"
+    );
+    let inc_dir = app.join("target/debug/incremental");
+    assert!(
+        inc_dir.is_dir() && fs::read_dir(&inc_dir).unwrap().next().is_some(),
+        "primary crate must retain incremental dir in default mode"
+    );
+
+    fs::remove_dir_all(app.join("target")).unwrap();
+    let warm = Command::new(vargo_bin())
+        .args(["build", "--cas", cas.to_str().unwrap()])
+        .current_dir(&app)
+        .output()
+        .expect("default warm");
+    assert!(
+        warm.status.success(),
+        "{}",
+        String::from_utf8_lossy(&warm.stderr)
+    );
+    let warm_err = String::from_utf8_lossy(&warm.stderr);
+    assert!(
+        warm_err.contains("hits=1 misses=0") && warm_err.contains("inc=primary"),
+        "dep_lib must hit CAS on default clean rebuild: {warm_err}"
+    );
+    let run = Command::new(app.join("target/debug/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "7");
 }
 
 #[cfg(unix)]

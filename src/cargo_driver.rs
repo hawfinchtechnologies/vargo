@@ -225,7 +225,7 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
         .build_jobs
         .map(|j| j.to_string())
         .unwrap_or_else(|| "default".to_string());
-    let inc_label = if plan.incremental_off { "off" } else { "on" };
+    let inc_label = plan.inc_label.as_str();
     let err_suffix = if store_errors > 0 {
         format!(" store_errors={store_errors}")
     } else {

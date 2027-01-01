@@ -85,6 +85,45 @@ fn crate_type_is_linked(spec: &str) -> bool {
         .any(|ct| matches!(ct.trim(), "bin" | "cdylib" | "dylib" | "staticlib"))
 }
 
+/// Returns true if `rustc` arguments contain `-C incremental=...` or `-Cincremental=...`.
+pub fn has_incremental_arg(args: &[String]) -> bool {
+    let mut i = 0usize;
+    while i < args.len() {
+        if args[i] == "-C" && i + 1 < args.len() {
+            if args[i + 1].starts_with("incremental=") {
+                return true;
+            }
+            i += 2;
+            continue;
+        }
+        if args[i].starts_with("-Cincremental=") {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Removes `-C incremental=...` / `-Cincremental=...` from `rustc` arguments for non-primary
+/// dependency crates so they compile cleanly into the Hardlink CAS with zero incremental bloat.
+pub fn strip_incremental_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0usize;
+    while i < args.len() {
+        if args[i] == "-C" && i + 1 < args.len() && args[i + 1].starts_with("incremental=") {
+            i += 2;
+            continue;
+        }
+        if args[i].starts_with("-Cincremental=") {
+            i += 1;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
+}
+
 /// Returns the active `rustc -vV` identity (`M1`).
 /// Prefers `VARGO_RUSTC_VERSION_ID` computed once per build by `run_cargo`; otherwise
 /// invokes `rustc -vV` directly so rustup proxies and `+toolchain` switches never go stale.

@@ -142,7 +142,8 @@ fn cold_build_tuning_modes() {
     assert!(p_def
         .rustflags
         .contains(&"debuginfo=line-tables-only".to_string()));
-    assert!(p_def.incremental_off);
+    assert!(!p_def.incremental_off);
+    assert_eq!(p_def.inc_label, "primary");
 
     let fast_opts = CargoOpts {
         fast_dev: true,
@@ -151,6 +152,8 @@ fn cold_build_tuning_modes() {
     let p_fast = build_tuning_plan("build", &fast_opts, 12, "wild".into(), vec![]);
     assert_eq!(p_fast.build_jobs, Some(4));
     assert!(p_fast.rustflags.contains(&"debuginfo=0".to_string()));
+    assert!(p_fast.incremental_off);
+    assert_eq!(p_fast.inc_label, "off");
 
     let strict_opts = CargoOpts {
         strict: true,
@@ -159,6 +162,7 @@ fn cold_build_tuning_modes() {
     let p_strict = build_tuning_plan("build", &strict_opts, 12, "wild".into(), vec![]);
     assert_eq!(p_strict.build_jobs, None);
     assert!(!p_strict.incremental_off);
+    assert_eq!(p_strict.inc_label, "on");
 
     let rel_opts = CargoOpts {
         cargo_args: vec!["--release".to_string()],
@@ -166,7 +170,23 @@ fn cold_build_tuning_modes() {
     };
     let p_rel = build_tuning_plan("build", &rel_opts, 12, "wild".into(), vec![]);
     assert_eq!(p_rel.build_jobs, None);
+    assert!(p_rel.incremental_off);
+    assert_eq!(p_rel.inc_label, "off");
     assert!(!p_rel.rustflags.iter().any(|f| f.contains("debuginfo=")));
+
+    // Verify incremental arg helpers used by primary-crate preservation.
+    let inc_args = vec![
+        "--crate-name".into(),
+        "dep".into(),
+        "-C".into(),
+        "incremental=/tmp/inc".into(),
+        "-Cincremental=/tmp/inc2".into(),
+        "src/lib.rs".into(),
+    ];
+    assert!(vargo::cas::key::has_incremental_arg(&inc_args));
+    let stripped = vargo::cas::key::strip_incremental_args(&inc_args);
+    assert!(!vargo::cas::key::has_incremental_arg(&stripped));
+    assert_eq!(stripped, vec!["--crate-name", "dep", "src/lib.rs"]);
 }
 
 #[test]

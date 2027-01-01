@@ -23,6 +23,14 @@ use std::path::Path;
 
 const MAX_ENVKEYS_BYTES: u64 = 64 * 1024;
 const MAX_ENVKEYS_COUNT: usize = 256;
+pub const MAX_ENV_VARIANTS: usize = 8;
+const VARIANT_LINE_PREFIX: &str = "#variant:";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvKeysIndex {
+    pub names: Vec<String>,
+    pub variants: Vec<String>,
+}
 
 /// Resolves the effective manifest key for `base_key`. When `<base_key>.envkeys` exists,
 /// computes the BLAKE3 variant key from the observed `# env-dep:` variable names and their
@@ -32,13 +40,13 @@ pub fn resolve_lookup_key(cas_dir: &Path, base_key: &str) -> String {
         return base_key.to_string();
     }
     let envkeys_path = cas_dir.join("entries").join(format!("{base_key}.envkeys"));
-    let Some(names) = read_envkeys_file(&envkeys_path) else {
+    let Some(idx) = read_envkeys_index(&envkeys_path) else {
         return base_key.to_string();
     };
-    if names.is_empty() {
+    if idx.names.is_empty() {
         return base_key.to_string();
     }
-    compute_env_variant_key(base_key, &names)
+    compute_env_variant_key(base_key, &idx.names)
 }
 
 /// Computes a deterministic 64-char hex BLAKE3 variant key from `base_key` and sorted env var
@@ -57,8 +65,9 @@ pub fn compute_env_variant_key(base_key: &str, env_names: &[String]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-/// Reads an existing `<base_key>.envkeys` file (symlink-safe, bounded) returning sorted env names.
-pub fn read_envkeys_file(path: &Path) -> Option<Vec<String>> {
+/// Reads an existing `<base_key>.envkeys` file (symlink-safe, bounded) returning sorted env names
+/// and ordered tracked variant keys (`N3`, `R1`, `R2`).
+pub fn read_envkeys_index(path: &Path) -> Option<EnvKeysIndex> {
     let meta = fs::symlink_metadata(path).ok()?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_ENVKEYS_BYTES {
         return None;
@@ -73,49 +82,91 @@ pub fn read_envkeys_file(path: &Path) -> Option<Vec<String>> {
     }
     let text = String::from_utf8(buf).ok()?;
     let mut set = BTreeSet::new();
+    let mut variants = Vec::new();
     for line in text.lines() {
-        let name = line.trim();
-        if !name.is_empty() && !name.contains('\0') && !name.contains('=') {
-            set.insert(name.to_string());
+        let trimmed = line.trim();
+        if let Some(vkey) = trimmed.strip_prefix(VARIANT_LINE_PREFIX) {
+            if validate_hex_digest(vkey).is_ok() && !variants.iter().any(|v| v == vkey) {
+                variants.push(vkey.to_string());
+            }
+            continue;
+        }
+        if !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && !trimmed.contains('\0')
+            && !trimmed.contains('=')
+        {
+            set.insert(trimmed.to_string());
             if set.len() >= MAX_ENVKEYS_COUNT {
                 break;
             }
         }
     }
-    Some(set.into_iter().collect())
+    Some(EnvKeysIndex {
+        names: set.into_iter().collect(),
+        variants,
+    })
 }
 
-/// Merges `env_names` into `<base_key>.envkeys` (names only, never values) and returns the
-/// merged sorted list so variant keys stay consistent across builds (`N3`, `SEC-004`).
-pub fn write_envkeys_file(
+/// Writes a normalized `EnvKeysIndex` (env names and tracked variant hashes only, never values)
+/// atomically to `<base_key>.envkeys` (`N3`, `R1`, `SEC-004`).
+pub fn write_envkeys_index(
     cas_dir: &Path,
     base_key: &str,
-    env_names: &[String],
-) -> Result<Vec<String>, String> {
+    index: &EnvKeysIndex,
+) -> Result<(), String> {
     validate_hex_digest(base_key)?;
     let envkeys_path = cas_dir.join("entries").join(format!("{base_key}.envkeys"));
-    let mut merged: BTreeSet<String> = read_envkeys_file(&envkeys_path)
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    for name in env_names {
-        if !name.is_empty() && !name.contains('\0') && !name.contains('=') {
-            merged.insert(name.clone());
-            if merged.len() >= MAX_ENVKEYS_COUNT {
-                break;
-            }
+    let mut lines: Vec<String> = index.names.clone();
+    for v in &index.variants {
+        if validate_hex_digest(v).is_ok() {
+            lines.push(format!("{VARIANT_LINE_PREFIX}{v}"));
         }
     }
-    let sorted: Vec<String> = merged.into_iter().collect();
-    let payload = sorted.join("\n");
+    let payload = lines.join("\n");
     atomic_write_private(
         &cas_dir.join("tmp"),
         &envkeys_path,
         "ek",
         payload.as_bytes(),
     )
-    .map_err(|e| format!("E4001: failed to write envkeys index: {e}"))?;
-    Ok(sorted)
+    .map_err(|e| format!("E4001: failed to write envkeys index: {e}"))
+}
+
+/// Merges `env_names` into `<base_key>.envkeys`, computes the variant key, enforces the
+/// `MAX_ENV_VARIANTS` cap, and returns `(variant_key, evicted_variant_keys)` (`N3`, `R1`).
+pub fn register_env_variant(
+    cas_dir: &Path,
+    base_key: &str,
+    env_names: &[String],
+) -> Result<(String, Vec<String>), String> {
+    validate_hex_digest(base_key)?;
+    let envkeys_path = cas_dir.join("entries").join(format!("{base_key}.envkeys"));
+    let existing = read_envkeys_index(&envkeys_path).unwrap_or_default();
+    let mut merged: BTreeSet<String> = existing.names.into_iter().collect();
+    for name in env_names {
+        if !name.is_empty() && !name.starts_with('#') && !name.contains('\0') && !name.contains('=')
+        {
+            merged.insert(name.clone());
+            if merged.len() >= MAX_ENVKEYS_COUNT {
+                break;
+            }
+        }
+    }
+    let names: Vec<String> = merged.into_iter().collect();
+    let variant_key = compute_env_variant_key(base_key, &names);
+    let mut variants = existing.variants;
+    variants.retain(|v| v != &variant_key);
+    variants.push(variant_key.clone());
+
+    let mut evicted = Vec::new();
+    while variants.len() > MAX_ENV_VARIANTS {
+        evicted.push(variants.remove(0));
+    }
+
+    let updated = EnvKeysIndex { names, variants };
+    write_envkeys_index(cas_dir, base_key, &updated)?;
+    Ok((variant_key, evicted))
 }
 
 /// Loads a manifest by cache key from `<cas_dir>/entries/<key>.manifest`.

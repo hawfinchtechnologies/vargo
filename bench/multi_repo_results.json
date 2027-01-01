@@ -155,24 +155,37 @@
     "repo": "BurntSushi/ripgrep",
     "commit": "496a9db8afade4e21334133af92fabff15f7cf4e",
     "edited_file": "crates/core/main.rs",
-    "runs": 1,
+    "runs": 3,
     "vanilla_incremental": {
-      "edit_rebuild_s": 0.296,
-      "peak_rss_mib": 407.2,
+      "edit_rebuild_s": 0.272,
+      "peak_rss_mib": 423.6,
       "hits": 0,
-      "misses": 0
+      "misses": 0,
+      "all_times_s": [0.284, 0.272, 0.272]
     },
     "vargo_default": {
-      "edit_rebuild_s": 1.853,
-      "peak_rss_mib": 442.9,
+      "edit_rebuild_s": 0.321,
+      "peak_rss_mib": 416.7,
       "hits": 0,
-      "misses": 1
+      "misses": 0,
+      "inc": "primary",
+      "all_times_s": [0.305, 0.321, 0.325]
+    },
+    "vargo_fast_dev": {
+      "edit_rebuild_s": 0.893,
+      "peak_rss_mib": 483.4,
+      "hits": 0,
+      "misses": 1,
+      "inc": "off",
+      "all_times_s": [0.905, 0.893, 0.879]
     },
     "vargo_strict": {
-      "edit_rebuild_s": 0.344,
-      "peak_rss_mib": 434.4,
+      "edit_rebuild_s": 0.334,
+      "peak_rss_mib": 419.4,
       "hits": 0,
-      "misses": 1
+      "misses": 0,
+      "inc": "on",
+      "all_times_s": [0.317, 0.346, 0.334]
     }
   }
 }

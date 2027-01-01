@@ -3,6 +3,7 @@
 use crate::cas::link::{
     ensure_cas_layout, remove_file_force, set_private_file_perms, validate_hex_digest,
 };
+use crate::cas::{read_envkeys_index, write_envkeys_index, EnvKeysIndex};
 use crate::db::{CasDb, DB_FILENAME};
 use std::collections::HashSet;
 use std::fs;
@@ -109,6 +110,7 @@ pub fn gc_lru(cas_dir: &Path, max_bytes: u64) -> Result<GcReport, String> {
     };
 
     if current_bytes <= max_bytes {
+        sweep_orphan_envkeys(cas_dir);
         return Ok(report);
     }
 
@@ -140,8 +142,63 @@ pub fn gc_lru(cas_dir: &Path, max_bytes: u64) -> Result<GcReport, String> {
         }
     }
 
+    sweep_orphan_envkeys(cas_dir);
     report.remaining_bytes = current_bytes;
     Ok(report)
+}
+
+/// Removes orphan `*.envkeys` index files in `entries/` whose tracked variant manifests no longer
+/// exist on disk (and prunes evicted variant references from still-live `.envkeys` files) (`R2`).
+pub fn sweep_orphan_envkeys(cas_dir: &Path) -> usize {
+    let entries_dir = cas_dir.join("entries");
+    let Ok(rd) = fs::read_dir(&entries_dir) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for item in rd.flatten() {
+        let path = item.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(base_key) = fname.strip_suffix(".envkeys") else {
+            continue;
+        };
+        if validate_hex_digest(base_key).is_err() {
+            let _ = remove_file_force(&path);
+            removed += 1;
+            continue;
+        }
+        let Some(idx) = read_envkeys_index(&path) else {
+            let _ = remove_file_force(&path);
+            removed += 1;
+            continue;
+        };
+        let live_variants: Vec<String> = idx
+            .variants
+            .iter()
+            .filter(|v| entries_dir.join(format!("{v}.manifest")).is_file())
+            .cloned()
+            .collect();
+        let base_manifest_live = entries_dir.join(format!("{base_key}.manifest")).is_file();
+        if live_variants.is_empty() && !base_manifest_live {
+            if remove_file_force(&path).is_ok() {
+                removed += 1;
+            }
+        } else if live_variants.len() != idx.variants.len() {
+            let updated = EnvKeysIndex {
+                names: idx.names,
+                variants: live_variants,
+            };
+            let _ = write_envkeys_index(cas_dir, base_key, &updated);
+        }
+    }
+    removed
 }
 
 /// Completely wipes all CAS blobs, manifests, locks, temp files, and the SQLite index (`PRV-003`).

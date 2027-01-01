@@ -64,13 +64,13 @@ Vargo offers three modes for debug commands (`build`, `check`, `test`, `run`):
 
 | Mode | Flag | Debug info | Default job cap | Incremental | Use when |
 |---|---|---|---|---|---|
-| **Default** | *(none)* | `line-tables-only` | `min(6, ram_slots)` | Off (`0`) | Daily development: backtraces with file/line numbers and ~40% lower cold RAM |
-| **Fast-dev** | `--fast-dev` | `0` (disabled) | `min(4, ram_slots)` | Off (`0`) | Tight RAM laptops, CI checks, or fastest possible cold dev builds (~60% lower RAM) |
-| **Strict** | `--strict` | Project default | Project default | Project default | Release qualification or full DWARF debugging where project flags must stay untouched |
+| **Default** | *(none)* | `line-tables-only` | `min(6, ram_slots)` | Primary crate only (`inc=primary`) | Daily development: full incremental edit speed on active crates, ~40% lower cold RAM, and cached dependencies |
+| **Fast-dev** | `--fast-dev` | `0` (disabled) | `min(4, ram_slots)` | Off (`inc=off`) | CI runners, clean worktrees, or lowest RAM & disk with 100% cache coverage |
+| **Strict** | `--strict` | Project default | Project default | Project default (`inc=on`) | Production release qualification or full DWARF debugging where project flags stay untouched |
 
 ### Release, custom profiles, and `.cargo/config.toml` preservation
 
 - **Release and custom profiles**: When `--release`, `-r`, `vargo bench`, or `--profile <name>` (any non-dev profile) is passed, Vargo preserves your workspace optimization and debug settings while still applying the artifact cache, RAM Guard, allocator tuning (`MALLOC_ARENA_MAX=2`), and fast linker.
 - **Project `rustflags` preservation**: If your workspace or Cargo configuration defines `build.rustflags` or `target.<triple>.rustflags` in `.cargo/config.toml`, Vargo detects those entries and avoids setting `CARGO_ENCODED_RUSTFLAGS` so your project flags (such as `-C target-cpu=native`, custom `--cfg` flags, or linker arguments) are never silently discarded.
-- **Tight single-crate edit loops**: Default and `--fast-dev` modes set `CARGO_INCREMENTAL=0` to maximize cross-worktree cache hits and lower cold-build RAM. When iterating rapidly on a single large binary crate where Cargo's incremental compilation is faster, pass `--strict` to keep Cargo incremental compilation enabled alongside Vargo's cache and RAM Guard.
+- **Tight single-crate edit loops**: Default mode (`inc=primary`) preserves Cargo's incremental compilation for your active primary workspace crate while caching all non-primary dependencies in the Hardlink CAS, matching vanilla Cargo's 1-line edit speed with zero incremental bloat on dependencies. Pass `--fast-dev` (`inc=off`) when you want 100% of crates (including the primary crate) cached for CI or clean worktree rebuilds, or `--strict` / `VARGO_DISABLE=1` for production release builds.
 - **Explicit job counts**: If you explicitly pass `-j N` or `--jobs N` to Cargo, Vargo respects your job count instead of overriding `CARGO_BUILD_JOBS`.

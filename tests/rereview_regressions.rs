@@ -139,7 +139,7 @@ fn n3_toggling_rustc_env_keeps_both_variants_without_churn() {
     // Build 1: v1 -> miss, stores variant v1.
     fs::write(ws.join("stamp.txt"), "v1").unwrap();
     let b1 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 1 (v1)");
@@ -157,7 +157,7 @@ fn n3_toggling_rustc_env_keeps_both_variants_without_churn() {
     fs::write(ws.join("stamp.txt"), "v2").unwrap();
     fs::remove_dir_all(ws.join("target")).unwrap();
     let b2 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 2 (v2)");
@@ -180,7 +180,7 @@ fn n3_toggling_rustc_env_keeps_both_variants_without_churn() {
     fs::write(ws.join("stamp.txt"), "v1").unwrap();
     fs::remove_dir_all(ws.join("target")).unwrap();
     let b3 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas.to_str().unwrap()])
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
         .current_dir(&ws)
         .output()
         .expect("build 3 (v1 hit)");
@@ -190,10 +190,7 @@ fn n3_toggling_rustc_env_keeps_both_variants_without_churn() {
         String::from_utf8_lossy(&b3.stderr)
     );
     let err3 = String::from_utf8_lossy(&b3.stderr);
-    assert!(
-        err3.contains("hits=1 misses=0"),
-        "toggling back to v1 MUST hit cached variant without churn (N3): {err3}"
-    );
+    assert!(err3.contains("hits=1 misses=0"), "v1 MUST hit (N3): {err3}");
     let r3 = Command::new(ws.join("target/debug/toggledemo"))
         .output()
         .unwrap();
@@ -249,4 +246,103 @@ fn n5_e2e_manifest_path_respects_target_repo_cargo_config() {
         "expected vargo to skip rustflags tuning when target repo defines rustflags: {stderr}"
     );
     assert!(repo.join("target/debug/flagdemo").is_file());
+}
+
+#[test]
+fn r1_env_variant_cap_evicts_oldest_variants() {
+    use vargo::cas::link::ensure_cas_layout;
+    use vargo::cas::{
+        read_envkeys_index, register_env_variant, write_envkeys_index, EnvKeysIndex,
+        MAX_ENV_VARIANTS,
+    };
+
+    let tmp = EphemeralDir::new("r1_cap");
+    let cas = tmp.path().join("cas");
+    ensure_cas_layout(&cas).unwrap();
+    let base_key = "a".repeat(64);
+    let env_name = "VARGO_R1_CAP_TEST_VAR";
+    let initial: Vec<String> = (0..MAX_ENV_VARIANTS)
+        .map(|i| {
+            let vk = format!("{:064x}", i + 1);
+            fs::write(cas.join("entries").join(format!("{vk}.manifest")), b"m").unwrap();
+            vk
+        })
+        .collect();
+    write_envkeys_index(
+        &cas,
+        &base_key,
+        &EnvKeysIndex {
+            names: vec![env_name.into()],
+            variants: initial.clone(),
+        },
+    )
+    .unwrap();
+
+    let (new_key, evicted) =
+        register_env_variant(&cas, &base_key, &[env_name.into()]).expect("register variant");
+    assert_eq!(evicted, vec![initial[0].clone()]);
+    let idx = read_envkeys_index(&cas.join("entries").join(format!("{base_key}.envkeys"))).unwrap();
+    assert_eq!(idx.variants.len(), MAX_ENV_VARIANTS);
+    assert_eq!(idx.variants.last().unwrap(), &new_key);
+    assert!(!idx.variants.contains(&initial[0]));
+}
+
+#[test]
+fn r2_gc_lru_sweeps_orphan_envkeys_files() {
+    use vargo::cas::key::hash_bytes;
+    use vargo::cas::link::ensure_cas_layout;
+    use vargo::cas::stats_gc::gc_lru;
+    use vargo::cas::{write_envkeys_index, EnvKeysIndex};
+    use vargo::db::CasDb;
+
+    let tmp = EphemeralDir::new("r2_gc_envkeys");
+    let cas = tmp.path().join("cas");
+    ensure_cas_layout(&cas).unwrap();
+    let db = CasDb::open(&cas).unwrap();
+    let (base_evicted, var_evicted, base_orphan) = ("b".repeat(64), "c".repeat(64), "d".repeat(64));
+
+    let blob = vec![9u8; 4096];
+    let blob_hash = hash_bytes(&blob);
+    fs::write(cas.join("blobs").join(&blob_hash), &blob).unwrap();
+    fs::write(
+        cas.join("entries").join(format!("{var_evicted}.manifest")),
+        b"m",
+    )
+    .unwrap();
+    db.record_entry(
+        &var_evicted,
+        "envcrate",
+        &format!("entries/{var_evicted}.manifest"),
+        &[(blob_hash, 4096)],
+    )
+    .unwrap();
+    write_envkeys_index(
+        &cas,
+        &base_evicted,
+        &EnvKeysIndex {
+            names: vec!["STAMP".into()],
+            variants: vec![var_evicted],
+        },
+    )
+    .unwrap();
+    write_envkeys_index(
+        &cas,
+        &base_orphan,
+        &EnvKeysIndex {
+            names: vec!["STALE".into()],
+            variants: vec!["e".repeat(64)],
+        },
+    )
+    .unwrap();
+
+    let rep = gc_lru(&cas, 0).expect("gc_lru to 0 bytes");
+    assert_eq!(rep.entries_removed, 1);
+    assert!(!cas
+        .join("entries")
+        .join(format!("{base_evicted}.envkeys"))
+        .exists());
+    assert!(!cas
+        .join("entries")
+        .join(format!("{base_orphan}.envkeys"))
+        .exists());
 }

@@ -1,6 +1,8 @@
 //! `RUSTC_WRAPPER` interceptor with live `stderr` tee streaming (`REQ-003`, `SEC-005`).
 
-use crate::cas::key::{compute_cache_key, has_native_link_inputs};
+use crate::cas::key::{
+    compute_cache_key, has_incremental_arg, has_native_link_inputs, strip_incremental_args,
+};
 use crate::cas::link::ensure_cas_layout;
 use crate::cas::manifest::MAX_STREAM_BYTES;
 use crate::cas::{
@@ -91,19 +93,33 @@ pub fn run_wrapper(rustc: &str, args: &[String]) -> i32 {
         return exec_passthrough(rustc, args);
     }
 
+    // Preserve Cargo incremental compilation for active primary workspace crates so 1-line
+    // edit-rebuild loops stay at full vanilla speed under RAM Guard; strip incremental flags
+    // on non-primary dependency crates so ~95-98% of the workspace hits Hardlink CAS cleanly.
+    let is_primary = std::env::var("CARGO_PRIMARY_PACKAGE").is_ok();
+    if is_primary && has_incremental_arg(args) {
+        let _guard = acquire_slot(&cas_dir, RamConfig::from_env());
+        return exec_passthrough(rustc, args);
+    }
+    let effective_args = if !is_primary && has_incremental_arg(args) {
+        strip_incremental_args(args)
+    } else {
+        args.to_vec()
+    };
+
     // Native-linked binaries/cdylibs/tests bypass CAS but remain under RAM Guard (`H4`).
-    if has_native_link_inputs(args) {
+    if has_native_link_inputs(&effective_args) {
         if is_verbose() {
             eprintln!("[vargo] skipping CAS for target with native link flags (-l)");
         }
         let _guard = acquire_slot(&cas_dir, RamConfig::from_env());
-        return exec_passthrough(rustc, args);
+        return exec_passthrough(rustc, &effective_args);
     }
 
     let db = CasDb::open(&cas_dir).ok();
-    let Some(ctx) = compute_cache_key(&cas_dir, rustc, args) else {
+    let Some(ctx) = compute_cache_key(&cas_dir, rustc, &effective_args) else {
         let _guard = acquire_slot(&cas_dir, RamConfig::from_env());
-        return exec_passthrough(rustc, args);
+        return exec_passthrough(rustc, &effective_args);
     };
 
     // Fast path: attempt verified CAS hit restore (`SEC-001`, `SEC-002`, `H3`, `N3`).
@@ -146,7 +162,7 @@ pub fn run_wrapper(rustc: &str, args: &[String]) -> i32 {
 
     // Cache miss: acquire RAM Guard slot and run `rustc` with live stderr streaming.
     let guard = acquire_slot(&cas_dir, RamConfig::from_env());
-    let (code, stdout_buf, stderr_buf, truncated) = match run_streaming(rustc, args) {
+    let (code, stdout_buf, stderr_buf, truncated) = match run_streaming(rustc, &effective_args) {
         Ok(res) => res,
         Err(e) => {
             eprintln!("vargo: E2001: failed to spawn compiler: {e}");

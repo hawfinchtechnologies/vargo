@@ -20,6 +20,7 @@ pub struct TuningPlan {
     pub build_jobs: Option<usize>,
     pub linker_name: String,
     pub incremental_off: bool,
+    pub inc_label: String,
     pub mode: String,
     pub debug_label: String,
 }
@@ -210,24 +211,44 @@ pub fn build_tuning_plan(
     }
 
     let mut build_jobs = None;
-    let (mode, debug_label) = if is_release {
-        ("release".to_string(), "profile".to_string())
+    let (mode, debug_label, incremental_off, inc_label) = if is_release {
+        (
+            "release".to_string(),
+            "profile".to_string(),
+            true,
+            "off".to_string(),
+        )
     } else if opts.strict {
-        ("strict".to_string(), "profile".to_string())
+        (
+            "strict".to_string(),
+            "profile".to_string(),
+            false,
+            "on".to_string(),
+        )
     } else if opts.fast_dev {
         rustflags.push("-C".to_string());
         rustflags.push("debuginfo=0".to_string());
         if !user_set_jobs {
             build_jobs = Some(slots.clamp(1, 4));
         }
-        ("fast-dev".to_string(), "0".to_string())
+        (
+            "fast-dev".to_string(),
+            "0".to_string(),
+            true,
+            "off".to_string(),
+        )
     } else {
         rustflags.push("-C".to_string());
         rustflags.push("debuginfo=line-tables-only".to_string());
         if !user_set_jobs {
             build_jobs = Some(slots.clamp(1, 6));
         }
-        ("default".to_string(), "line-tables-only".to_string())
+        (
+            "default".to_string(),
+            "line-tables-only".to_string(),
+            false,
+            "primary".to_string(),
+        )
     };
 
     TuningPlan {
@@ -238,7 +259,8 @@ pub fn build_tuning_plan(
         } else {
             linker_name
         },
-        incremental_off: !opts.strict,
+        incremental_off,
+        inc_label,
         mode,
         debug_label,
     }
