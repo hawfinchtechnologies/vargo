@@ -270,7 +270,8 @@ fn e2e_default_mode_caches_deps_and_preserves_primary_incremental() {
     let cold = Command::new(vargo_bin())
         .args(["build", "--cas", cas.to_str().unwrap()])
         .current_dir(&app)
-        .env_remove("CARGO_INCREMENTAL")
+        .env_remove("CI")
+        .env("CARGO_INCREMENTAL", "1")
         .output()
         .expect("default cold");
     assert!(
@@ -295,7 +296,8 @@ fn e2e_default_mode_caches_deps_and_preserves_primary_incremental() {
     let warm = Command::new(vargo_bin())
         .args(["build", "--cas", cas.to_str().unwrap()])
         .current_dir(&app)
-        .env_remove("CARGO_INCREMENTAL")
+        .env_remove("CI")
+        .env("CARGO_INCREMENTAL", "1")
         .output()
         .expect("default warm");
     assert!(

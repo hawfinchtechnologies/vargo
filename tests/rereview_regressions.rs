@@ -313,7 +313,8 @@ fn p1_strict_mode_preserves_incremental_for_non_primary_workspace_crates() {
             cas.to_str().unwrap(),
         ])
         .current_dir(&ws)
-        .env_remove("CARGO_INCREMENTAL")
+        .env_remove("CI")
+        .env("CARGO_INCREMENTAL", "1")
         .output()
         .expect("vargo build --strict -p app");
     assert!(
