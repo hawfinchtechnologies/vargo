@@ -146,7 +146,7 @@ Pass `--no-fast-linker` to keep your default system linker, `-j N` to override C
 cargo install vargo
 
 # Or build from source
-git clone https://github.com/hawfinch-oss/vargo.git
+git clone https://github.com/hawfinchtechnologies/vargo.git
 cd vargo
 cargo install --path .
 ```

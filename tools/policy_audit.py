@@ -101,7 +101,7 @@ def parse_readelf_hardening(readelf_output: str) -> list[str]:
     return findings
 
 
-HOST_PATH_PATTERN = re.compile(rb"(?:/home/|/Users/)[A-Za-z0-9._/@-]+")
+HOST_PATH_PATTERN = re.compile(rb"(?:/home/|/Users/|[A-Za-z]:\\Users\\)[A-Za-z0-9._/@\\-]+")
 
 
 def scan_binary_host_paths(binary_bytes: bytes) -> list[str]:
@@ -112,12 +112,39 @@ def scan_binary_host_paths(binary_bytes: bytes) -> list[str]:
     return [f"release binary leaks {len(matches)} host home path(s): {preview}"]
 
 
+def parse_pe_hardening(raw: bytes) -> list[str]:
+    if len(raw) < 0x40 or raw[:2] != b"MZ":
+        return ["not a valid PE binary (missing MZ header)"]
+    pe_off = int.from_bytes(raw[0x3C:0x40], "little")
+    if pe_off + 24 > len(raw) or raw[pe_off : pe_off + 4] != b"PE\x00\x00":
+        return ["not a valid PE binary (missing PE signature)"]
+    opt_off = pe_off + 24
+    if opt_off + 72 > len(raw):
+        return ["PE optional header truncated"]
+    magic = int.from_bytes(raw[opt_off : opt_off + 2], "little")
+    if magic not in (0x10B, 0x20B):
+        return [f"unsupported PE optional header magic: 0x{magic:x}"]
+    dll_chars = int.from_bytes(raw[opt_off + 70 : opt_off + 72], "little")
+    findings: list[str] = []
+    if (dll_chars & 0x0040) == 0:
+        findings.append("PE binary missing ASLR (IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE)")
+    if (dll_chars & 0x0100) == 0:
+        findings.append("PE binary missing DEP/NX (IMAGE_DLLCHARACTERISTICS_NX_COMPAT)")
+    if magic == 0x20B and (dll_chars & 0x0020) == 0:
+        findings.append("PE32+ binary missing HIGH_ENTROPY_VA")
+    return findings
+
+
 def audit_binary_hardening(binary_path: Path) -> list[str]:
     if not binary_path.is_file():
         return [f"binary not found: {binary_path}"]
     raw = binary_path.read_bytes()
+    if raw[:2] == b"MZ":
+        findings = parse_pe_hardening(raw)
+        findings.extend(scan_binary_host_paths(raw))
+        return findings
     if raw[:4] != b"\x7fELF":
-        return [f"not an ELF binary: {binary_path}"]
+        return [f"not an ELF or PE binary: {binary_path}"]
     proc = subprocess.run(
         ["readelf", "-h", "-l", "-d", str(binary_path)],
         capture_output=True,

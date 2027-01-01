@@ -138,10 +138,29 @@ class TestPolicyAudit(unittest.TestCase):
     def test_scan_binary_host_paths_positive_and_negative(self) -> None:
         self.assertEqual(policy_audit.scan_binary_host_paths(b"\x00/src/vargo/main.rs\x00"), [])
         leaked = policy_audit.scan_binary_host_paths(
-            b"\x00/home/alice/.cargo/registry/src/crate/lib.rs\x00/Users/bob/proj/main.rs\x00"
+            b"\x00/home/alice/.cargo/registry/src/crate/lib.rs\x00/Users/bob/proj/main.rs\x00C:\\Users\\carol\\proj\\main.rs\x00"
         )
         self.assertEqual(len(leaked), 1)
-        self.assertIn("2 host home path(s)", leaked[0])
+        self.assertIn("3 host home path(s)", leaked[0])
+
+    def test_pe_hardening_parser_positive_and_negative(self) -> None:
+        def make_pe(magic: int, dll_chars: int) -> bytes:
+            buf = bytearray(0x120)
+            buf[0:2] = b"MZ"
+            pe_off = 0x80
+            buf[0x3C:0x40] = pe_off.to_bytes(4, "little")
+            buf[pe_off : pe_off + 4] = b"PE\x00\x00"
+            opt_off = pe_off + 24
+            buf[opt_off : opt_off + 2] = magic.to_bytes(2, "little")
+            buf[opt_off + 70 : opt_off + 72] = dll_chars.to_bytes(2, "little")
+            return bytes(buf)
+
+        self.assertEqual(policy_audit.parse_pe_hardening(make_pe(0x20B, 0x0160)), [])
+        findings = policy_audit.parse_pe_hardening(make_pe(0x20B, 0x0000))
+        self.assertEqual(len(findings), 3)
+        self.assertIn("ASLR", "\n".join(findings))
+        self.assertIn("DEP/NX", "\n".join(findings))
+        self.assertIn("HIGH_ENTROPY_VA", "\n".join(findings))
 
 
 class TestLicenseAuditBranding(unittest.TestCase):

@@ -7,7 +7,7 @@ license = "Apache-2.0"
 authors = ["Hawfinch Technologies <oss@hawfinch.in>"]
 description = "Drop-in Cargo build accelerator with sound hardlink CAS, live RAM Guard, cold-build tuning, and auto linker"
 readme = "README.md"
-repository = "https://github.com/hawfinch-oss/vargo"
+repository = "https://github.com/hawfinchtechnologies/vargo"
 keywords = ["cargo", "build", "cache", "compiler", "performance"]
 categories = ["development-tools::build-utils"]
 
