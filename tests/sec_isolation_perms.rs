@@ -138,7 +138,10 @@ fn test_sec_004_canary_secrets_never_leak_to_cas_db_or_logs() {
 fn test_sec_005_shell_metacharacters_not_executed() {
     let tmp = EphemeralDir::new("sec_005");
     let marker = tmp.path().join("pwned_marker");
+    #[cfg(unix)]
     let evil_dir = tmp.path().join(format!("ws_$(touch {})", marker.display()));
+    #[cfg(windows)]
+    let evil_dir = tmp.path().join("ws_&mkdir pwned_marker&$(id)");
     let cas = tmp.path().join("cas");
     create_sample_workspace(&evil_dir);
 
@@ -153,7 +156,7 @@ fn test_sec_005_shell_metacharacters_not_executed() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
-        !marker.exists(),
+        !marker.exists() && !evil_dir.join("pwned_marker").exists(),
         "shell metacharacter in path MUST NEVER be executed"
     );
 }
