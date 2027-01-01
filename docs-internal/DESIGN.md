@@ -133,7 +133,7 @@ Single local SQLite database at `<cas_dir>/index.db` (mode `0600`, `PRAGMA journ
 | Crate | Version | License | Purpose & Justification |
 |---|---|---|---|
 | `blake3` | `1.8` (pinned in `Cargo.lock`) | CC0-1.0 / Apache-2.0 | Vetted SIMD cryptographic hashing for CAS keys & integrity (`SEC-001`) |
-| `rusqlite` (`bundled`) | `0.34` (pinned) | MIT | Embedded SQLite WAL index + migrations (`SEC-008`); zero host libsqlite drift |
+| `rusqlite` (`bundled`) | `0.44` (pinned) | MIT | Embedded SQLite WAL index + migrations (`SEC-008`); zero host libsqlite drift |
 | `libc` | `0.2` (pinned) | MIT / Apache-2.0 | POSIX `flock`, `chmod`, `stat`, macOS memory stats (`REQ-006`, `SEC-003`) |
 | `windows-sys` (`cfg(windows)`) | `0.59` (pinned) | MIT / Apache-2.0 | Windows `GlobalMemoryStatusEx` & `LockFileEx` (`NFR-005`) |
 

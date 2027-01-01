@@ -135,6 +135,14 @@ class TestPolicyAudit(unittest.TestCase):
         findings = policy_audit.parse_readelf_hardening(bad)
         self.assertEqual(len(findings), 5)
 
+    def test_scan_binary_host_paths_positive_and_negative(self) -> None:
+        self.assertEqual(policy_audit.scan_binary_host_paths(b"\x00/src/vargo/main.rs\x00"), [])
+        leaked = policy_audit.scan_binary_host_paths(
+            b"\x00/home/alice/.cargo/registry/src/crate/lib.rs\x00/Users/bob/proj/main.rs\x00"
+        )
+        self.assertEqual(len(leaked), 1)
+        self.assertIn("2 host home path(s)", leaked[0])
+
 
 if __name__ == "__main__":
     unittest.main()

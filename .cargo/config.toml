@@ -1,0 +1,5 @@
+[build]
+rustflags = [
+    "--remap-path-prefix=/home=/src",
+    "--remap-path-prefix=/Users=/src",
+]

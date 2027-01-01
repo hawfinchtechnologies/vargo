@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Creates `dir` (and parents) with `0700` permissions on Unix and refuses symlinks or
-/// group/world-writable directories (`SEC-003`).
+/// group/world-accessible directories (`SEC-003`).
 pub fn ensure_secure_dir(dir: &Path) -> Result<(), String> {
     if !dir.exists() {
         fs::create_dir_all(dir)
@@ -38,7 +38,7 @@ pub fn ensure_cas_layout(cas_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Verifies on Unix that `dir` is not group-writable or world-writable (`mode & 0o022 == 0`).
+/// Verifies on Unix that `dir` is strictly owner-only (`mode & 0o077 == 0`).
 pub fn verify_private_dir_perms(dir: &Path) -> Result<(), String> {
     #[cfg(unix)]
     {
@@ -46,7 +46,7 @@ pub fn verify_private_dir_perms(dir: &Path) -> Result<(), String> {
         let meta = fs::symlink_metadata(dir)
             .map_err(|e| format!("E5001: failed to read directory permissions: {e}"))?;
         let mode = meta.permissions().mode() & 0o777;
-        if (mode & 0o022) != 0 {
+        if (mode & 0o077) != 0 {
             return Err(format!(
                 "E5001: unsafe cache directory permissions ({mode:04o}); expected owner-only (0700)"
             ));

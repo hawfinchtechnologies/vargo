@@ -231,3 +231,49 @@ fn gc_lru_evicts_oldest_entries_to_budget() {
     assert!(!cas.join("blobs").join(&h1).exists());
     assert!(cas.join("blobs").join(&h2).exists());
 }
+
+#[test]
+fn fuzz_corpus_seeds_parse_without_panicking() {
+    let corpus_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus");
+
+    let mut manifest_count = 0usize;
+    for entry in fs::read_dir(corpus_root.join("manifest_parser")).expect("manifest corpus dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_file() {
+            let data = fs::read(&path).expect("read manifest seed");
+            let _ = parse_manifest_bytes(&data);
+            manifest_count += 1;
+        }
+    }
+    assert!(
+        manifest_count > 0,
+        "manifest_parser corpus must not be empty"
+    );
+
+    let mut depfile_count = 0usize;
+    for entry in fs::read_dir(corpus_root.join("depfile_parser")).expect("depfile corpus dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_file() {
+            let data = fs::read(&path).expect("read depfile seed");
+            let _ = parse_depfile_bytes(&data);
+            depfile_count += 1;
+        }
+    }
+    assert!(depfile_count > 0, "depfile_parser corpus must not be empty");
+
+    let mut cli_count = 0usize;
+    for entry in fs::read_dir(corpus_root.join("cli_parser")).expect("cli corpus dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_file() {
+            let data = fs::read(&path).expect("read cli seed");
+            let args: Vec<String> = data
+                .split(|&b| b == b'\n')
+                .take(64)
+                .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
+                .collect();
+            let _ = vargo::cli::parse_args(&args);
+            cli_count += 1;
+        }
+    }
+    assert!(cli_count > 0, "cli_parser corpus must not be empty");
+}

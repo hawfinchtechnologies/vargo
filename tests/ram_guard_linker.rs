@@ -36,8 +36,8 @@ fn proc_meminfo_and_slot_calculation() {
 fn test_sec_007_slot_zero_no_deadlock_and_lock_recovery() {
     let tmp = EphemeralDir::new("sec_007");
     let cas = tmp.path().join("cas");
+    vargo::cas::link::ensure_cas_layout(&cas).unwrap();
     let locks = cas.join("locks");
-    fs::create_dir_all(&locks).unwrap();
 
     // 1. Simulate 0 MB free RAM: slot 0 must still be acquired immediately without deadlock.
     let cfg = RamConfig {

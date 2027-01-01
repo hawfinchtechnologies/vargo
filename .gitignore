@@ -6,6 +6,7 @@
 /fixture-ws/
 /fuzz/target/
 /fuzz/artifacts/
+/fuzz/Cargo.lock
 *.db-shm
 *.db-wal
 __pycache__/

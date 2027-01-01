@@ -52,7 +52,20 @@ fn test_sec_003_private_permissions_and_world_writable_refusal() {
         & 0o777;
     assert_eq!(db_mode, 0o600, "index.db must be 0600");
 
-    // Now weaken CAS dir to 0777: vargo doctor MUST refuse with E5001.
+    // Weaken CAS dir to 0755 (group/world readable): vargo doctor MUST refuse with E5001.
+    fs::set_permissions(&cas, fs::Permissions::from_mode(0o755)).unwrap();
+    let bad_755 = Command::new(vargo_bin())
+        .args(["doctor", "--cas", cas.to_str().unwrap()])
+        .output()
+        .expect("run vargo doctor on 0755 dir");
+    assert!(!bad_755.status.success(), "0755 CAS dir must be refused");
+    let stderr_755 = String::from_utf8_lossy(&bad_755.stderr);
+    assert!(
+        stderr_755.contains("E5001"),
+        "expected E5001 for 0755, got: {stderr_755}"
+    );
+
+    // Weaken CAS dir to 0777: vargo doctor MUST refuse with E5001.
     fs::set_permissions(&cas, fs::Permissions::from_mode(0o777)).unwrap();
     let bad = Command::new(vargo_bin())
         .args(["doctor", "--cas", cas.to_str().unwrap()])
@@ -62,8 +75,17 @@ fn test_sec_003_private_permissions_and_world_writable_refusal() {
     let stderr = String::from_utf8_lossy(&bad.stderr);
     assert!(stderr.contains("E5001"), "expected E5001, got: {stderr}");
 
-    // Restore perms so temp dir cleanup succeeds cleanly.
+    // Restore 0700 perms and confirm vargo doctor succeeds again.
     fs::set_permissions(&cas, fs::Permissions::from_mode(0o700)).unwrap();
+    let ok_again = Command::new(vargo_bin())
+        .args(["doctor", "--cas", cas.to_str().unwrap()])
+        .output()
+        .expect("run vargo doctor after restoring 0700");
+    assert!(
+        ok_again.status.success(),
+        "0700 CAS dir must succeed, stderr={}",
+        String::from_utf8_lossy(&ok_again.stderr)
+    );
 }
 
 #[test]

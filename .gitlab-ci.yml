@@ -110,6 +110,7 @@ build:linux:
   extends: .linux_rust_cache
   allow_failure: false
   script:
+    - export RUSTFLAGS="--remap-path-prefix=${HOME}=/build --remap-path-prefix=${CARGO_HOME}=/cargo --remap-path-prefix=${CI_PROJECT_DIR}=/src --remap-path-prefix=/home=/src --remap-path-prefix=/Users=/src"
     - cargo build --release --locked
     - ls -lh target/release/vargo
   artifacts:
@@ -129,6 +130,18 @@ pentest:binary_hardening:
   script:
     - apt-get update -qq && apt-get install -y -qq binutils >/dev/null
     - python3 tools/policy_audit.py --check-binary target/release/vargo
+
+pentest:fuzz_smoke:
+  stage: pentest
+  image: "${RUST_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  extends: .linux_rust_cache
+  allow_failure: false
+  script:
+    - cargo check --manifest-path fuzz/Cargo.toml --bins
+    - cargo test --test cas_unit fuzz_corpus_seeds_parse_without_panicking
 
 docs:mkdocs:
   stage: docs

@@ -254,7 +254,14 @@ fn record_run_counter(cas_dir: &Path, hit: bool) {
     }
     let suffix = if hit { "hits" } else { "misses" };
     let path = cas_dir.join("tmp").join(format!("run_{run_id}.{suffix}"));
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+    let mut opts = OpenOptions::new();
+    opts.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    if let Ok(mut f) = opts.open(path) {
         let _ = f.write_all(b"1");
     }
 }

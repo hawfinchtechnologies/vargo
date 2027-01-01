@@ -90,9 +90,22 @@ jobs:
       - name: Run full test suite
         run: cargo test --all-targets -- --test-threads=2
 
+  fuzz-smoke:
+    name: Parser Fuzz Smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+      - name: Compile all parser fuzz targets and run seed corpus smoke tests
+        run: |
+          cargo check --manifest-path fuzz/Cargo.toml --bins
+          cargo test --test cas_unit fuzz_corpus_seeds_parse_without_panicking
+
   release-and-hardening:
     name: Release Build & Binary Hardening
-    needs: [security-secrets, security-supply-chain, lint-and-docs, test-matrix]
+    needs: [security-secrets, security-supply-chain, lint-and-docs, test-matrix, fuzz-smoke]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: true
@@ -103,8 +116,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.1"
-      - name: Build stripped release binary
-        run: cargo build --release --locked
+      - name: Build stripped release binary (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=${HOME}=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${GITHUB_WORKSPACE}=/src --remap-path-prefix=/home=/src --remap-path-prefix=/Users=/src"
+          cargo build --release --locked
+      - name: Build stripped release binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$($env:USERPROFILE)=/build --remap-path-prefix=$($env:GITHUB_WORKSPACE)=/src"
+          cargo build --release --locked
       - name: Verify Linux ELF64 hardening (PIE, NX, Full RELRO, RPATH)
         if: runner.os == 'Linux'
         run: python3 tools/policy_audit.py --check-binary target/release/vargo

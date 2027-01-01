@@ -101,11 +101,22 @@ def parse_readelf_hardening(readelf_output: str) -> list[str]:
     return findings
 
 
+HOST_PATH_PATTERN = re.compile(rb"(?:/home/|/Users/)[A-Za-z0-9._/@-]+")
+
+
+def scan_binary_host_paths(binary_bytes: bytes) -> list[str]:
+    matches = sorted({m.decode("ascii", errors="replace") for m in HOST_PATH_PATTERN.findall(binary_bytes)})
+    if not matches:
+        return []
+    preview = ", ".join(matches[:5])
+    return [f"release binary leaks {len(matches)} host home path(s): {preview}"]
+
+
 def audit_binary_hardening(binary_path: Path) -> list[str]:
     if not binary_path.is_file():
         return [f"binary not found: {binary_path}"]
-    header = binary_path.read_bytes()[:4]
-    if header != b"\x7fELF":
+    raw = binary_path.read_bytes()
+    if raw[:4] != b"\x7fELF":
         return [f"not an ELF binary: {binary_path}"]
     proc = subprocess.run(
         ["readelf", "-h", "-l", "-d", str(binary_path)],
@@ -115,7 +126,9 @@ def audit_binary_hardening(binary_path: Path) -> list[str]:
     )
     if proc.returncode != 0:
         return [f"readelf failed on {binary_path}: {proc.stderr.strip()}"]
-    return parse_readelf_hardening(proc.stdout)
+    findings = parse_readelf_hardening(proc.stdout)
+    findings.extend(scan_binary_host_paths(raw))
+    return findings
 
 
 def main(argv: list[str] | None = None) -> int:
