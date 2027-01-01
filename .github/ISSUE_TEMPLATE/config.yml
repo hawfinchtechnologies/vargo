@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/hawfinchtechnologies/vargo/blob/main/SECURITY.md
+    about: Please report security issues privately to oss@hawfinch.in instead of opening a public issue.
+  - name: Documentation
+    url: https://github.com/hawfinchtechnologies/vargo/blob/main/docs/index.md
+    about: Browse installation, RAM Guard, caching, and troubleshooting docs.

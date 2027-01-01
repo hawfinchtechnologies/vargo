@@ -1,5 +1,7 @@
 site_name: Vargo Documentation
 site_description: Fast, memory-safe, disk-efficient Cargo build accelerator
+repo_url: https://github.com/hawfinchtechnologies/vargo
+repo_name: hawfinchtechnologies/vargo
 theme:
   name: material
   palette:

@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a bug, stale cache hit, or unexpected build failure
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! For security vulnerabilities, please follow [SECURITY.md](../../SECURITY.md) instead of opening a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: Vargo version
+      description: Output of `vargo --version`
+      placeholder: "vargo 0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (x86_64)
+        - Linux (aarch64)
+        - macOS (arm64)
+        - macOS (x86_64)
+        - Windows (x86_64)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: rustc_version
+    attributes:
+      label: Rust / Cargo toolchain version
+      description: Output of `rustc --version` and `cargo --version`
+      placeholder: "rustc 1.85.0 / cargo 1.85.0"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Exact command (`vargo build`, `--fast-dev`, `--strict`, etc.) and minimal repro if possible.
+    validations:
+      required: true
+  - type: checkboxes
+    id: bypass_check
+    attributes:
+      label: Kill-switch verification
+      options:
+        - label: I tested with `VARGO_DISABLE=1 vargo ...` and confirmed vanilla `cargo` succeeds.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `vargo doctor` (optional)
+      description: Paste `vargo doctor` output (strip any private paths if needed).
+      render: text

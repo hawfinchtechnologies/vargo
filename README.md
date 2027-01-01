@@ -2,10 +2,10 @@
 
 **Cut Cargo peak RAM by up to 50–62%, shrink multi-worktree disk usage by 68–85%, and turn clean rebuilds into sub-second hardlink restores.**
 
+[![CI](https://github.com/hawfinchtechnologies/vargo/actions/workflows/ci.yml/badge.svg)](https://github.com/hawfinchtechnologies/vargo/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-teal.svg)](CHANGELOG.md)
-[![Linux](https://img.shields.io/badge/Linux-verified-brightgreen.svg)](docs/getting-started/install.md)
-[![macOS & Windows](https://img.shields.io/badge/macOS%20%7C%20Windows-implemented%20(CI%20pending)-yellow.svg)](docs/getting-started/install.md)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-brightgreen.svg)](docs/getting-started/install.md)
 [![Zero Telemetry](https://img.shields.io/badge/telemetry-none%20(100%25%20local)-green.svg)](docs/security.md)
 
 Vargo is a single-binary (~1.9 MiB), daemon-free drop-in accelerator for Cargo workspaces. Replace `cargo` with `vargo` to get live out-of-memory protection, a verified zero-copy hardlink artifact cache, automatic cold-build tuning, automatic fast-linker wiring, and diff-aware workspace testing — with zero `Cargo.toml` edits, zero background services, and zero network calls.
@@ -155,9 +155,9 @@ cargo install --path .
 
 | Platform | Architectures | Status |
 |---|---|---|
-| **Linux** | `x86_64`, `aarch64` | **Verified** (full test suite & multi-repo benchmarks) |
-| **macOS** | `arm64`, `x86_64` | **Implemented** (CI matrix configured, pending cross-OS runner verification) |
-| **Windows** | `x86_64` | **Implemented** (CI matrix configured, pending cross-OS runner verification) |
+| **Linux** | `x86_64`, `aarch64` | **CI Verified** (full test suite, ELF64 hardening & multi-repo benchmarks) |
+| **macOS** | `arm64`, `x86_64` | **CI Verified** (full test suite & stripped release build on `macos-15`) |
+| **Windows** | `x86_64` | **CI Verified** (full test suite & PE32+ hardening on `windows-2022`) |
 
 Prebuilt release archive targets for Linux, macOS, and Windows are configured in CI.
 
