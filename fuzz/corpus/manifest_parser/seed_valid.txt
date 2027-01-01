@@ -1,0 +1,6 @@
+V	2
+B	libdemo.rlib	0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef	128
+O	0
+
+E	0
+

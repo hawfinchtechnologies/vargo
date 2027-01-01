@@ -1,0 +1,146 @@
+stages:
+  - security
+  - lint
+  - test
+  - build
+  - pentest
+  - docs
+
+variables:
+  CARGO_HOME: "${CI_PROJECT_DIR}/.cargo"
+  CARGO_TERM_COLOR: "always"
+  RUST_IMAGE: "rust:1.100.1-bookworm"
+  PYTHON_IMAGE: "python:3.12-bookworm"
+
+.linux_rust_cache:
+  cache:
+    key: "rust-1.100.1-bookworm-cargo-v1"
+    paths:
+      - .cargo/bin/
+      - .cargo/registry/cache/
+      - .cargo/registry/index/
+
+security:gitleaks:
+  stage: security
+  image:
+    name: zricethezav/gitleaks:v8.21.2
+    entrypoint: [""]
+  tags:
+    - linux-fast
+    - fast-linux
+  variables:
+    GIT_DEPTH: "0"
+  allow_failure: false
+  script:
+    - gitleaks detect --source . --redact --verbose
+
+security:supply_chain:
+  stage: security
+  image: "${RUST_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  extends: .linux_rust_cache
+  allow_failure: false
+  script:
+    - export PATH="${CARGO_HOME}/bin:${PATH}"
+    - |
+      if ! cargo-audit --version >/dev/null 2>&1; then
+        cargo install cargo-audit --locked --force
+      fi
+      if ! cargo-deny --version >/dev/null 2>&1; then
+        cargo install cargo-deny --locked --force
+      fi
+    - cargo audit
+    - cargo deny check
+
+security:policy:
+  stage: security
+  image: "${PYTHON_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  allow_failure: false
+  script:
+    - python3 tools/check_file_length.py
+    - python3 tools/docs_disclosure_lint.py
+    - python3 tools/policy_audit.py
+    - python3 -m unittest tools/test_tools.py
+    - bash tools/bump_version.sh --check
+
+lint:rust:
+  stage: lint
+  image: "${RUST_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  extends: .linux_rust_cache
+  allow_failure: false
+  script:
+    - rustup component add rustfmt clippy
+    - cargo fmt --check
+    - cargo clippy --all-targets -- -D warnings
+
+test:linux:
+  stage: test
+  image: "${RUST_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  extends: .linux_rust_cache
+  allow_failure: false
+  script:
+    - cargo test --all-targets -- --test-threads=2
+
+test:windows:
+  stage: test
+  tags:
+    - win-pro
+    - windows
+  allow_failure: false
+  script:
+    - cargo test --all-targets -- --test-threads=2
+
+build:linux:
+  stage: build
+  image: "${RUST_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  extends: .linux_rust_cache
+  allow_failure: false
+  script:
+    - cargo build --release --locked
+    - ls -lh target/release/vargo
+  artifacts:
+    expire_in: 7 days
+    paths:
+      - target/release/vargo
+
+pentest:binary_hardening:
+  stage: pentest
+  image: "${PYTHON_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  needs:
+    - build:linux
+  allow_failure: false
+  script:
+    - apt-get update -qq && apt-get install -y -qq binutils >/dev/null
+    - python3 tools/policy_audit.py --check-binary target/release/vargo
+
+docs:mkdocs:
+  stage: docs
+  image: "${PYTHON_IMAGE}"
+  tags:
+    - linux-fast
+    - fast-linux
+  allow_failure: false
+  script:
+    - python3 -m pip install --no-cache-dir mkdocs-material==9.5.49
+    - mkdocs build --strict -d public
+  artifacts:
+    expire_in: 7 days
+    paths:
+      - public

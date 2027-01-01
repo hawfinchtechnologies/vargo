@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  security-secrets:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  security-supply-chain:
+    name: Supply Chain & Policy Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin
+          key: ${{ runner.os }}-rust-1.100.1-audit-tools-v1
+      - name: Install cargo-audit and cargo-deny
+        run: |
+          if ! cargo-audit --version >/dev/null 2>&1; then
+            cargo install cargo-audit --locked --force
+          fi
+          if ! cargo-deny --version >/dev/null 2>&1; then
+            cargo install cargo-deny --locked --force
+          fi
+      - name: Run cargo-audit and cargo-deny
+        run: |
+          cargo audit
+          cargo deny check
+      - name: Run static policy, disclosure, length, and version checks
+        run: |
+          python3 tools/check_file_length.py
+          python3 tools/docs_disclosure_lint.py
+          python3 tools/policy_audit.py
+          python3 -m unittest tools/test_tools.py
+          bash tools/bump_version.sh --check
+
+  lint-and-docs:
+    name: Format, Clippy & Strict MkDocs
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+      - name: Rust format & clippy
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+      - name: Build public documentation strictly
+        run: |
+          python3 -m pip install --no-cache-dir mkdocs-material==9.5.49
+          mkdocs build --strict -d site
+
+  test-matrix:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+      - name: Run full test suite
+        run: cargo test --all-targets -- --test-threads=2
+
+  release-and-hardening:
+    name: Release Build & Binary Hardening
+    needs: [security-secrets, security-supply-chain, lint-and-docs, test-matrix]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+      - name: Build stripped release binary
+        run: cargo build --release --locked
+      - name: Verify Linux ELF64 hardening (PIE, NX, Full RELRO, RPATH)
+        if: runner.os == 'Linux'
+        run: python3 tools/policy_audit.py --check-binary target/release/vargo
+      - name: Verify Windows PE hardening (ASLR, DEP)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $out = & dumpbin /headers target\release\vargo.exe 2>&1 | Out-String
+          if ($out -notmatch "Dynamic base" -or $out -notmatch "NX compatible") {
+            Write-Error "PE binary missing ASLR/DEP hardening"
+            exit 1
+          }

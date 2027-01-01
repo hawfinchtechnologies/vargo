@@ -28,4 +28,17 @@ nav:
   - Overview: index.md
   - Getting Started:
       - Installation: getting-started/install.md
+      - Quickstart: getting-started/quickstart.md
+  - Guides:
+      - RAM Guard & Build Modes: guides/ram-guard.md
+      - Worktrees & Cache Management: guides/worktrees-and-cache.md
+  - Concepts:
+      - How Caching Works: concepts/how-caching-works.md
+  - Reference:
+      - CLI Reference: reference/cli.md
+      - Error Reference: reference/errors.md
+  - Operations:
+      - Troubleshooting: troubleshooting.md
+      - Security & Privacy: security.md
+      - Release Notes: release-notes.md
   - Glossary: glossary.md

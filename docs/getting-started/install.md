@@ -1,23 +1,35 @@
 # Installation
 
-Vargo ships as a single standalone command-line binary with no background daemon.
+Vargo ships as a single standalone command-line binary with no background service or daemon to start.
 
-## Requirements
+## Prerequisites
 
-- An installed Cargo and Rust toolchain on your `PATH`.
-- Linux, macOS, or Windows (64-bit).
+- An installed Cargo and Rust toolchain (`cargo` and `rustc` on `PATH`).
+- 64-bit Linux, macOS, or Windows.
+- Optional: a fast linker (`wild`, `mold`, `ld.lld`, or `ld.gold`) on `PATH` for faster link steps.
 
-## Install from crates.io
+## Install with Cargo
 
 ```bash
 cargo install vargo
 ```
 
-## Install a prebuilt binary
+## Install from prebuilt release archives
 
-Download the latest release archive for your platform from GitHub Releases, extract `vargo`, and place it in a directory on your `PATH`.
+1. Download the release archive matching your OS and architecture:
+   - Linux: `vargo-x86_64-unknown-linux-gnu.tar.gz` or `vargo-aarch64-unknown-linux-gnu.tar.gz`
+   - macOS: `vargo-aarch64-apple-darwin.tar.gz` or `vargo-x86_64-apple-darwin.tar.gz`
+   - Windows: `vargo-x86_64-pc-windows-msvc.zip`
+2. Extract the `vargo` (or `vargo.exe`) binary.
+3. Move it to a directory on your `PATH` (for example `~/.local/bin` on Linux/macOS or `%USERPROFILE%\.cargo\bin` on Windows).
 
 ## Verify your installation
+
+Confirm the binary version:
+
+```bash
+vargo --version
+```
 
 Run the built-in environment check:
 
@@ -25,4 +37,16 @@ Run the built-in environment check:
 vargo doctor
 ```
 
-Expected output confirms your detected linker, available system memory budget, and local cache hardlink support.
+`vargo doctor` prints your cache directory path, owner-only permission check, hardlink support status, detected system memory and RAM Guard slot count, active linker, and installed `cargo` / `rustc` versions.
+
+## Optional: enable Vargo globally for Cargo
+
+To print ready-to-use snippets for `.cargo/config.toml` or your shell profile, run:
+
+```bash
+vargo init
+```
+
+This displays configuration for setting `rustc-wrapper = "vargo"` as well as the `VARGO_DISABLE=1` bypass command.
+
+Next: [Quickstart](quickstart.md)

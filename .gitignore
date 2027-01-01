@@ -8,3 +8,5 @@
 /fuzz/artifacts/
 *.db-shm
 *.db-wal
+__pycache__/
+*.pyc
