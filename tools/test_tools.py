@@ -144,5 +144,43 @@ class TestPolicyAudit(unittest.TestCase):
         self.assertIn("2 host home path(s)", leaked[0])
 
 
+class TestLicenseAuditBranding(unittest.TestCase):
+    BANNED_TEMPLATE_STRINGS = (
+        "v0.1.124",
+        "MSVC",
+        "vcruntime",
+        "msvcp",
+        "Microsoft DLL",
+        "VC++",
+        "EULA Clause",
+        "BYO-key",
+        "Tulosz",
+        "Omni",
+        "Krypton",
+        "Nexus",
+        "Tauri",
+        "WebView",
+        "Electron",
+        "Sidecar",
+    )
+
+    def test_template_and_generator_have_no_leftover_branding(self) -> None:
+        template_text = (TOOLS_DIR / "license_audit_template.html").read_text(encoding="utf-8")
+        generator_text = (TOOLS_DIR / "generate_license_audit.py").read_text(encoding="utf-8")
+
+        for banned in self.BANNED_TEMPLATE_STRINGS:
+            self.assertNotIn(banned.lower(), template_text.lower(), f"leftover '{banned}' in template")
+            self.assertNotIn(banned.lower(), generator_text.lower(), f"leftover '{banned}' in generator")
+
+        self.assertIn("{{VERSION}}", template_text)
+        self.assertIn("{{DATE}}", template_text)
+        self.assertIn("{{DATA_JSON}}", template_text)
+        self.assertIn("{{VERSION}}", generator_text)
+        self.assertIn("{{DATE}}", generator_text)
+        self.assertIn("vargo-third-party-licenses.csv", template_text)
+        self.assertIn("vargo-third-party-licenses.json", template_text)
+        self.assertNotIn("M14 19H35V25H27.5V45H21.5V25H14V19Z", template_text)
+
+
 if __name__ == "__main__":
     unittest.main()

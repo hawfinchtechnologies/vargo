@@ -709,20 +709,20 @@
         <svg class="brand-mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
           <rect width="64" height="64" rx="10" fill="#0F172A"/>
           <rect x="6" y="6" width="52" height="52" rx="6" stroke="#334155" stroke-width="1.5"/>
-          <path d="M14 19H35V25H27.5V45H21.5V25H14V19Z" fill="#FFFFFF"/>
-          <path d="M33 19H50V24.5L39.5 39.5H50V45H32V39.5L42.5 24.5H33V19Z" fill="#38BDF8"/>
+          <path d="M16 18H23.5L32 40.5L40.5 18H48L35.5 47H28.5L16 18Z" fill="#FFFFFF"/>
+          <path d="M27.5 18H36.5L32 29.5L27.5 18Z" fill="#38BDF8"/>
         </svg>
         <div>
           <h1>Vargo — Package &amp; License Compliance Workbench</h1>
           <p class="masthead-sub">
-            Exhaustive third-party Rust crate dependency inventory for <strong>Hawfinch Technologies</strong> (oss@hawfinch.in) (<code id="metaVersion">v0.1.124</code>, audited <span id="metaDate"></span>). Click any spectrum segment, chart bar, or row to cross-filter and inspect full dependency lineage.
+            Exhaustive third-party Rust crate dependency inventory for <strong>Hawfinch Technologies</strong> (oss@hawfinch.in) (<code id="metaVersion">v{{VERSION}}</code>, audited <span id="metaDate">{{DATE}}</span>). Click any spectrum segment, chart bar, or row to cross-filter and inspect full dependency lineage.
           </p>
         </div>
       </div>
       <div class="masthead-actions">
         <div class="verdict-pill">
           <span class="verdict-dot"></span>
-          <span>0 GPL / AGPL / SSPL Blockers · MSVC DLLs Remediated</span>
+          <span>0 GPL / AGPL / SSPL Blockers · Commercial-Safe OSS (Apache-2.0 / MIT / Zlib)</span>
         </div>
         <button class="btn" id="btnExportCsv" type="button">Export filtered CSV</button>
         <button class="btn btn-primary" id="btnExportJson" type="button">Export filtered JSON</button>
@@ -791,10 +791,10 @@
       <div class="preset-tabs">
         <div class="preset-group" id="presetGroup">
           <button type="button" class="preset-btn active" data-preset="active">All active today</button>
-          <button type="button" class="preset-btn" data-preset="highlighted">Highlighted: Non-OSS &amp; conditional only</button>
+          <button type="button" class="preset-btn" data-preset="highlighted">Highlighted: Notice &amp; review items</button>
           <button type="button" class="preset-btn" data-preset="shipped">Shipped production runtime</button>
           <button type="button" class="preset-btn" data-preset="direct">Direct manifest packages</button>
-          <button type="button" class="preset-btn" data-preset="removed">Remediated today (removed MSVC DLLs)</button>
+          <button type="button" class="preset-btn" data-preset="removed">Removed / remediated entries</button>
         </div>
         <div class="toggle-group">
           <label class="toggle-label">
@@ -803,7 +803,7 @@
           </label>
           <label class="toggle-label">
             <input type="checkbox" id="chkRemoved" />
-            <span>Include removed Microsoft DLLs (3)</span>
+            <span>Include removed / remediated entries (<span id="removedCountLabel">0</span>)</span>
           </label>
         </div>
       </div>
@@ -878,14 +878,15 @@
       document.getElementById('metaVersion').textContent = 'v' + payload.version;
       document.getElementById('metaDate').textContent = payload.generatedDate;
       document.getElementById('inactiveCountLabel').textContent = ITEMS.filter(x => x.isInactive).length;
+      document.getElementById('removedCountLabel').textContent = ITEMS.filter(x => x.isRemoved).length;
 
       const TIERS = [
-        { key: 'Permissive Open Source', color: '#0f766e', badge: 'badge-permissive', order: 5, desc: 'MIT, Apache-2.0, ISC, Zlib, Unlicense — commercial-safe' },
-        { key: 'Permissive (Notice Required)', color: '#1d4ed8', badge: 'badge-notice', order: 4, desc: 'BSD-3-Clause, Unicode-3.0, CDLA-2.0, SIL OFL-1.1 — cited in notices' },
-        { key: 'Weak Copyleft / Carve-Out', color: '#b45309', badge: 'badge-copyleft', order: 2, desc: 'MPL-2.0 crates & Linux dynamic LGPL — covered by EULA Clause 6' },
-        { key: 'Not Open Source (Permitted)', color: '#6d28d9', badge: 'badge-proprietary', order: 3, desc: 'First-party or host OS prerequisites, VC++ pre-install check' },
-        { key: 'Not Open Source (Threshold / Gate)', color: '#c2410c', badge: 'badge-threshold', order: 1, desc: 'MSVC Build Tools (<$1M / <=5 devs rule) & BYO-key AI APIs' },
-        { key: 'Remediated Today (Removed)', color: '#be123c', badge: 'badge-removed', order: 0, desc: 'Previously scraped vcruntime140 / msvcp140 DLLs — deleted today' }
+        { key: 'Permissive Open Source', color: '#0f766e', badge: 'badge-permissive', order: 5, desc: 'MIT, Apache-2.0, Zlib — commercial-safe open-source crates' },
+        { key: 'Permissive (Notice Required)', color: '#1d4ed8', badge: 'badge-notice', order: 4, desc: 'Unicode-3.0, BSD-2/3-Clause — attribution cited in THIRD_PARTY_NOTICES.md' },
+        { key: 'Weak Copyleft / Carve-Out', color: '#b45309', badge: 'badge-copyleft', order: 2, desc: 'MPL-2.0 or LGPL crates requiring file-level notice or dynamic linking review' },
+        { key: 'Build-Time & Platform Tooling', color: '#6d28d9', badge: 'badge-proprietary', order: 3, desc: 'Build-script and host-platform support crates for cross-platform compilation' },
+        { key: 'Restricted / Strong Copyleft', color: '#c2410c', badge: 'badge-threshold', order: 1, desc: 'GPL / AGPL / SSPL — disallowed by Vargo deny.toml compliance gate' },
+        { key: 'Removed / Remediated', color: '#be123c', badge: 'badge-removed', order: 0, desc: 'Previously flagged dependencies removed during compliance remediation' }
       ];
       const TIER_MAP = Object.fromEntries(TIERS.map(t => [t.key, t]));
       const SUBSYSTEM_COLORS = ['#1d4ed8', '#0f766e', '#7c3aed', '#0284c7', '#d97706', '#475569', '#be185d', '#059669'];
@@ -968,14 +969,14 @@
         document.getElementById('spectrumSummary').innerHTML =
           '<strong>' + filtered.length + '</strong> components in current view (<strong>' +
           directCnt + '</strong> direct, <strong>' + transCnt + '</strong> transitive · <strong>' +
-          highlightedCnt + '</strong> highlighted non-OSS / conditional)';
+          highlightedCnt + '</strong> highlighted notice / review items)';
 
         document.getElementById('spectrumBar').innerHTML = TIERS.filter(t => counts[t.key] > 0).map(t => {
           const pct = (counts[t.key] / total) * 100;
           return '<button type="button" class="spectrum-seg" style="width:' + pct.toFixed(2) + '%;background:' + t.color + '" data-tier="' + esc(t.key) + '" title="' + esc(t.key + ': ' + counts[t.key]) + '"></button>';
         }).join('');
 
-        const visibleTiers = TIERS.filter(t => t.key !== 'Remediated Today (Removed)' || state.includeRemoved || state.preset === 'removed');
+        const visibleTiers = TIERS.filter(t => t.key !== 'Removed / Remediated' || state.includeRemoved || state.preset === 'removed');
         document.getElementById('tierStrip').innerHTML = visibleTiers.map(t => {
           const active = state.tier === t.key ? ' active' : '';
           return '<button type="button" class="tier-btn' + active + '" data-tier="' + esc(t.key) + '">' +
@@ -1318,12 +1319,12 @@
           const val = Array.isArray(r[c]) ? r[c].join(' | ') : String(r[c] ?? '');
           return '"' + val.replace(/"/g, '""') + '"';
         }).join(','))).join('\n');
-        downloadBlob('vargo-license-audit.csv', 'text/csv;charset=utf-8', csv);
+        downloadBlob('vargo-third-party-licenses.csv', 'text/csv;charset=utf-8', csv);
       });
 
       document.getElementById('btnExportJson').addEventListener('click', () => {
         const rows = sortItems(getFilteredItems());
-        downloadBlob('vargo-license-audit.json', 'application/json', JSON.stringify(rows, null, 2));
+        downloadBlob('vargo-third-party-licenses.json', 'application/json', JSON.stringify(rows, null, 2));
       });
 
       renderAll();
