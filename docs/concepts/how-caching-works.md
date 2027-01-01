@@ -53,7 +53,7 @@ When a cache entry matches:
 3. Vargo verifies the file size and cryptographic digest of every cached binary blob before linking it into `target/`.
 4. Vargo creates an atomic hardlink via a temporary file and rename into `--out-dir` (or falls back to an atomic copy if the cache and workspace are on different filesystems).
 
-Cached blobs are stored with read-only (`0444`) permissions on POSIX systems. Because hardlinks share the underlying inode between the cache and `target/`, read-only permissions prevent accidental in-place mutation by post-processing tools (`strip`, `patchelf`, `objcopy`) from silently corrupting cached blobs. If you need to modify a restored binary in place, copy or unlink it first.
+Cached blobs are stored with read-only (`0444`) permissions on POSIX systems. Because hardlinks share the underlying inode between the cache and `target/`, marking a cached blob read-only also makes the linked artifact in `target/` read-only. This is harmless for Cargo (which unlinks files before rewriting them) and guards against accidental in-place edits by post-processing tools (`strip`, `patchelf`, `objcopy`). It is an accidental-edit safeguard rather than a hard security boundary—a tool that explicitly `chmod`s the file first can still overwrite the shared inode, and Vargo detects that on the next restore via digest verification, purges the modified blob, and recompiles cleanly. If you need to modify a restored binary in place, copy or unlink it first.
 
 ## Fail-closed security vs. fail-open I/O
 

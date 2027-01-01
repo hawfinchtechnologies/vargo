@@ -94,12 +94,16 @@ pub fn rustc_version_id(_cas_dir: &Path, rustc: &str) -> String {
             return precomputed;
         }
     }
-    query_rustc_version_id(rustc, None)
+    query_rustc_version_id(rustc, None, None)
 }
 
-/// Executes `rustc [+toolchain] -vV` directly to obtain the exact compiler fingerprint.
-pub fn query_rustc_version_id(rustc: &str, toolchain: Option<&str>) -> String {
+/// Executes `rustc [+toolchain] -vV` directly (optionally inside `cwd` so `rust-toolchain.toml`
+/// in a `--manifest-path` directory is honored) (`M1`, `N5`).
+pub fn query_rustc_version_id(rustc: &str, toolchain: Option<&str>, cwd: Option<&Path>) -> String {
     let mut cmd = Command::new(rustc);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
     if let Some(tc) = toolchain {
         cmd.arg(tc);
     }

@@ -9,7 +9,7 @@
 
 ## 1. Architectural Invariants
 
-1. **Zero Monoliths / 350-Line Cap**: Every source, test, tool, and doc file MUST be **<= 350 lines** (enforced by `tools/check_file_length.py` in CI). Exempt files: `Cargo.lock`, generated fuzz corpora, benchmark raw JSON outputs (`bench/*.json`).
+1. **Zero Monoliths / 350-Line Cap**: Every source, test, tool, and doc file MUST be **<= 350 lines** (enforced by `tools/check_file_length.py` in CI). Exempt files: `Cargo.lock`, `tools/license_audit_template.html` (shared compliance workbench HTML template), generated fuzz corpora, benchmark raw JSON outputs (`bench/*.json`).
 2. **Module Boundaries**:
    - `src/cli.rs` & `src/cargo_driver.rs` own CLI UX and Cargo invocation; they never touch raw CAS manifests or SQLite tables directly.
    - `src/cas/*` owns key hashing, `.d` parsing, manifest I/O, and hardlinking; it never invokes `cargo`.

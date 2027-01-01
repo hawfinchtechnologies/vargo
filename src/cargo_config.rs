@@ -1,5 +1,6 @@
 //! `.cargo/config.toml` scanner and pure Cargo tuning plan helpers (`H1`, `H2`, `M8`, `M9`, `M10`).
 
+pub use crate::cargo_toml_scan::inspect_config_text;
 use crate::cli::CargoOpts;
 use std::fs::{self, File};
 use std::io::Read;
@@ -47,43 +48,97 @@ pub fn scan_cargo_configs(cwd: &Path) -> CargoConfigScan {
     scan
 }
 
-/// Parses TOML text to detect `rustflags` under `[build]`/`[target.*]` and `rustc-wrapper` under `[build]`.
-pub fn inspect_config_text(text: &str) -> (bool, Option<String>) {
-    let mut section = String::new();
-    let mut has_rustflags = false;
-    let mut wrapper: Option<String> = None;
-
-    for raw_line in text.lines() {
-        let line = strip_toml_comment(raw_line).trim();
-        if line.is_empty() {
-            continue;
+/// Resolves the project directory for `.cargo/config*`, `rust-toolchain.toml`, and `rustc -vV`
+/// from `--manifest-path <PATH>` / `--manifest-path=<PATH>` (before `--`), falling back to `cwd` (`N5`).
+pub fn resolve_project_dir(cwd: &Path, cargo_args: &[String]) -> PathBuf {
+    let mut i = 0usize;
+    while i < cargo_args.len() {
+        let a = &cargo_args[i];
+        if a == "--" {
+            break;
         }
-        if line.starts_with('[') && line.ends_with(']') {
-            let inner = line.trim_start_matches('[').trim_end_matches(']').trim();
-            section = inner.to_string();
-            continue;
-        }
-
-        let Some((raw_key, raw_val)) = line.split_once('=') else {
-            continue;
+        let manifest_opt = if a == "--manifest-path" {
+            i += 1;
+            cargo_args.get(i).map(String::as_str)
+        } else {
+            a.strip_prefix("--manifest-path=")
         };
-        let key = raw_key.trim().trim_matches('"').trim_matches('\'');
-        let val = raw_val.trim();
-
-        let in_build = section == "build";
-        let in_target = section == "target" || section.starts_with("target.");
-
-        if (in_build || in_target) && key == "rustflags" {
-            has_rustflags = true;
-        }
-        if in_build && (key == "rustc-wrapper" || key == "rustc-workspace-wrapper") {
-            let unquoted = val.trim_matches('"').trim_matches('\'').trim();
-            if !unquoted.is_empty() && wrapper.is_none() {
-                wrapper = Some(unquoted.to_string());
+        if let Some(raw) = manifest_opt {
+            if !raw.is_empty() {
+                let p = Path::new(raw);
+                let full = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    cwd.join(p)
+                };
+                if let Some(parent) = full.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        return parent.to_path_buf();
+                    }
+                }
+                return cwd.to_path_buf();
             }
         }
+        i += 1;
     }
-    (has_rustflags, wrapper)
+    cwd.to_path_buf()
+}
+
+/// Detects Cargo env-config rustflags overrides (`CARGO_BUILD_RUSTFLAGS` or
+/// `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`) that `CARGO_ENCODED_RUSTFLAGS` would shadow (`N1`).
+pub fn detect_env_config_rustflags() -> Option<String> {
+    detect_env_config_rustflags_in(std::env::vars())
+}
+
+/// Pure testable core of `detect_env_config_rustflags`.
+pub fn detect_env_config_rustflags_in(
+    vars: impl IntoIterator<Item = (String, String)>,
+) -> Option<String> {
+    let mut target_hit: Option<String> = None;
+    for (k, v) in vars {
+        if v.is_empty() {
+            continue;
+        }
+        if k == "CARGO_BUILD_RUSTFLAGS" {
+            return Some(k);
+        }
+        if k.starts_with("CARGO_TARGET_")
+            && k.ends_with("_RUSTFLAGS")
+            && k.len() > "CARGO_TARGET__RUSTFLAGS".len()
+            && target_hit.is_none()
+        {
+            target_hit = Some(k);
+        }
+    }
+    target_hit
+}
+
+/// Detects `--config <KV>` / `--config=<KV>` CLI arguments setting `rustflags` or `rustc-wrapper` (`N1`).
+pub fn detect_cli_config_overrides(cargo_args: &[String]) -> (bool, Option<String>) {
+    let mut has_rf = false;
+    let mut wrapper: Option<String> = None;
+    let mut i = 0usize;
+    while i < cargo_args.len() {
+        let a = &cargo_args[i];
+        if a == "--" {
+            break;
+        }
+        let kv_opt = if a == "--config" {
+            i += 1;
+            cargo_args.get(i).map(String::as_str)
+        } else {
+            a.strip_prefix("--config=")
+        };
+        if let Some(kv) = kv_opt {
+            let (rf, w) = inspect_config_text(kv);
+            has_rf |= rf;
+            if wrapper.is_none() {
+                wrapper = w;
+            }
+        }
+        i += 1;
+    }
+    (has_rf, wrapper)
 }
 
 /// Returns true if the Cargo invocation targets a non-dev profile (`--release`, `-r`, `bench`,
@@ -239,24 +294,4 @@ fn read_bounded_text(path: &Path) -> Option<String> {
         return None;
     }
     String::from_utf8(buf).ok()
-}
-
-fn strip_toml_comment(line: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut escaped = false;
-    for (idx, ch) in line.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match ch {
-            '\\' if in_double => escaped = true,
-            '"' if !in_single => in_double = !in_double,
-            '\'' if !in_double => in_single = !in_single,
-            '#' if !in_single && !in_double => return &line[..idx],
-            _ => {}
-        }
-    }
-    line
 }

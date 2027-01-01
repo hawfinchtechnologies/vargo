@@ -3,7 +3,9 @@
 use crate::cas::key::{compute_cache_key, has_native_link_inputs};
 use crate::cas::link::ensure_cas_layout;
 use crate::cas::manifest::MAX_STREAM_BYTES;
-use crate::cas::{load_entry, purge_entry, restore_verified, rewrite_tokens, store_entry};
+use crate::cas::{
+    load_entry, purge_entry, resolve_lookup_key, restore_verified, rewrite_tokens, store_entry,
+};
 use crate::cli::default_cas_dir;
 use crate::db::CasDb;
 use crate::ram_guard::{acquire_slot, RamConfig};
@@ -104,10 +106,11 @@ pub fn run_wrapper(rustc: &str, args: &[String]) -> i32 {
         return exec_passthrough(rustc, args);
     };
 
-    // Fast path: attempt verified CAS hit restore (`SEC-001`, `SEC-002`, `H3`).
-    match load_entry(&cas_dir, &ctx.key) {
-        Ok(Some(entry)) => {
-            if restore_verified(&cas_dir, &ctx.out_dir, &entry).is_ok() {
+    // Fast path: attempt verified CAS hit restore (`SEC-001`, `SEC-002`, `H3`, `N3`).
+    let lookup_key = resolve_lookup_key(&cas_dir, &ctx.key);
+    match load_entry(&cas_dir, &lookup_key) {
+        Ok(Some(entry)) => match restore_verified(&cas_dir, &ctx.out_dir, &entry) {
+            Ok(()) => {
                 let build_out = std::env::var("OUT_DIR").ok();
                 let stdout_s = rewrite_tokens(
                     &String::from_utf8_lossy(&entry.stdout),
@@ -122,17 +125,22 @@ pub fn run_wrapper(rustc: &str, args: &[String]) -> i32 {
                 let _ = io::stdout().write_all(stdout_s.as_bytes());
                 let _ = io::stderr().write_all(stderr_s.as_bytes());
                 if let Some(ref d) = db {
-                    let _ = d.record_hit(&ctx.key);
+                    let _ = d.record_hit(&lookup_key);
                 }
                 record_run_counter(&cas_dir, "hits");
                 return 0;
             }
-            // Fail closed: purge corrupted or stale entry and recompile cleanly.
-            purge_entry(&cas_dir, db.as_ref(), &ctx.key);
-        }
+            Err(err) if err.contains("tracked environment dependency changed") => {
+                // Env-dep mismatch is a clean cache miss, not corruption: keep existing blobs (`N3`).
+            }
+            Err(_) => {
+                // Fail closed: purge corrupted or stale entry and recompile cleanly.
+                purge_entry(&cas_dir, db.as_ref(), &lookup_key);
+            }
+        },
         Ok(None) => {}
         Err(_) => {
-            purge_entry(&cas_dir, db.as_ref(), &ctx.key);
+            purge_entry(&cas_dir, db.as_ref(), &lookup_key);
         }
     }
 

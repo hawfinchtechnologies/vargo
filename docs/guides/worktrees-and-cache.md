@@ -21,7 +21,7 @@ Shared third-party crates and matching workspace artifacts restore into the new 
 
 ### Read-only hardlinks and post-processing tools
 
-Because restored files in `target/` share inodes with cached blobs, Vargo marks cached blobs read-only (`0444` on POSIX). Running in-place binary modifiers such as `strip`, `patchelf`, or `objcopy` directly on a hardlinked artifact is blocked by the OS rather than silently mutating the shared cache. Copy the binary to a staging path (or unlink and rewrite it) before running in-place post-processing.
+Because restored and freshly cached files in `target/` share inodes with cached blobs, marking cached blobs read-only (`0444` on POSIX) also makes the matching hardlinked files in `target/` read-only. Normal Cargo builds are unaffected because Cargo unlinks artifacts before recreating them. Running in-place binary modifiers such as `strip`, `patchelf`, or `objcopy` directly on a hardlinked artifact is blocked by the OS rather than silently mutating the shared cache. Note that `0444` protects against accidental edits, not tools that explicitly `chmod` the file first—if a tool forces an in-place edit, Vargo catches the mismatch on the next restore, purges the blob, and rebuilds. Copy the binary to a staging path (or unlink and rewrite it) before running in-place post-processing.
 
 ### Embedded debug paths across worktrees
 

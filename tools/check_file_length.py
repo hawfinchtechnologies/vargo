@@ -16,7 +16,7 @@ DEFAULT_ROOTS = (
     "docs-internal",
     "fuzz/fuzz_targets",
 )
-EXEMPT_NAMES = {"Cargo.lock"}
+EXEMPT_NAMES = {"Cargo.lock", "license_audit_template.html"}
 EXEMPT_SUFFIXES = {".pyc", ".png", ".jpg", ".ico", ".bmp", ".db"}
 
 

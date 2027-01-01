@@ -55,11 +55,17 @@ Never point `VARGO_CAS_DIR` at a shared world-writable directory such as `/tmp`.
 Cached artifacts restored into `target/` are read-only (`0444`) hardlinks sharing an inode with Vargo's cache. Modifying them in place is intentionally blocked so the shared cache cannot be silently corrupted.
 
 - **Fix**: Copy the binary to a staging path before stripping or patching it (`cp target/release/mybin dist/mybin && strip dist/mybin`), or write to a new file and rename it into place.
+- **Note**: Because a restored or freshly built artifact shares an inode with its cache blob, the read-only permissions also apply to that file in `target/`. Cargo replaces these files by unlinking and recreating them, so normal builds are unaffected. The permissions are a safeguard, not a security boundary. A tool that changes permissions first and then edits in place can still modify the blob. Vargo detects this on the next restore, purges the entry and rebuilds.
 
 ## Existing `RUSTC_WRAPPER` or `.cargo/config.toml` rustflags
 
 - **Existing wrapper**: If `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, or `build.rustc-wrapper` is already configured (for example `sccache` or another compiler wrapper), Vargo detects the existing wrapper instead of silently overwriting it. Unset the conflicting wrapper variable when you want Vargo to manage caching, or set `VARGO_DISABLE=1` to run with your existing wrapper unchanged.
-- **Custom project `rustflags`**: If your workspace defines `build.rustflags` or `target.<triple>.rustflags` in `.cargo/config.toml`, Vargo preserves your project flags instead of overriding them with `CARGO_ENCODED_RUSTFLAGS`.
+- **Custom project `rustflags`**: If your workspace defines `rustflags` via `.cargo/config[.toml]` (section tables, top-level dotted keys, or inline tables), `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, or `--config` CLI arguments, Vargo preserves your project flags instead of overriding them with `CARGO_ENCODED_RUSTFLAGS`. When it does, it skips its own rustflags tuning, including fast-linker selection, and prints a notice.
+- **Building another repo with `--manifest-path`**: Vargo resolves `.cargo/config[.toml]`, `rust-toolchain.toml`, and `rustc -vV` from the directory containing the target `--manifest-path` rather than the current working directory.
+
+## Crates that depend on volatile environment variables
+
+Vargo tracks `# env-dep:` variable names per crate key and stores separate variant entries keyed by cryptographic hashes of those values (raw values are never written to disk). Switching between recurring values (for example, toggling `STAMP=v1` and `STAMP=v2`) hits each cached variant cleanly without purging prior entries. Only values that are unique on every single build (such as a wall-clock timestamp or CI run ID) will miss each time; keep such values stable across builds (for example, derive them from the commit SHA) if you want cache hits on that crate.
 
 ## Diagnosing cache store errors or fail-open fallbacks (`VARGO_VERBOSE=1`)
 

@@ -10,8 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Drop-in Cargo CLI commands: `vargo [+toolchain] build`, `check`, `test`, `run`, and `bench`, honoring the `CARGO` environment variable and `--profile` selections.
 - Local content-addressed artifact cache with read-only (`0444`) zero-copy hardlink restore (atomic link-and-rename) across branches and Git worktrees, with automatic copy fallback across filesystems.
 - Live compiler diagnostic streaming during cold builds to preserve Cargo pipelined compilation, with bounded replay safeguards so oversized diagnostics are never truncated on cache hits.
-- Sound cache keying that tracks compiler version, flags, external dependencies, workspace sources, `OUT_DIR` outputs, compiler depfiles (`include_bytes!`, `include_str!`), and `cargo:rustc-env=` (`# env-dep:`) values, while passing native `-l` link targets through to `rustc`.
-- Automatic `.cargo/config.toml` `rustflags` preservation and existing `RUSTC_WRAPPER` conflict detection so workspace build configurations are never silently overridden.
+- Sound cache keying that tracks compiler version, flags, external dependencies, workspace sources, `OUT_DIR` outputs, compiler depfiles (`include_bytes!`, `include_str!`), and `cargo:rustc-env=` (`# env-dep:`) variant keys (so toggling env values hits each variant without churn), while passing native `-l` link targets through to `rustc`.
+- Automatic project `rustflags` preservation across `.cargo/config[.toml]` (tables, dotted keys, inline tables), `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_*_RUSTFLAGS`, and `--config` CLI arguments, plus existing `RUSTC_WRAPPER` conflict detection and `--manifest-path`-aware config and toolchain resolution.
 - Fail-open fallback to vanilla compilation on non-security cache I/O errors, paired with `VARGO_VERBOSE=1` diagnostics.
 - Live RAM Guard concurrency throttling across Linux, macOS, and Windows with deadlock-free slot 0 progress and tunable `VARGO_RAM_RESERVE_MB`, `VARGO_RAM_PER_JOB_MB`, and `VARGO_MAX_JOBS` controls.
 - Cold-build optimization defaults with `--fast-dev` (minimal debug symbols, tighter job cap) and `--strict` (preserves project profile flags and Cargo incremental compilation).
@@ -20,6 +20,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Inode-aware disk usage reporting (`vargo stats`), LRU budget garbage collection (`vargo gc --max-gb N`), and complete cache deletion (`vargo gc --all`).
 - Environment diagnostics (`vargo doctor`), configuration snippet generator (`vargo init`), and instant bypass kill switch (`VARGO_DISABLE=1`).
 - Complete user documentation covering installation, quickstart, RAM Guard tuning, worktree sharing, CLI reference, error codes (`E1001`–`E5999`), troubleshooting, and security.
+
+### Known limitations
+- Read-only (`0444`) cache blob permissions also apply to the matching hardlinked `target/` artifact because they share an inode (harmless for Cargo, which unlinks before rewriting; copy or unlink before running in-place tools like `strip`).
+- Crates whose `cargo:rustc-env=` value is unique on every build (for example, a wall-clock timestamp) will naturally miss the cache on each new value, while recurring values hit their cached variants.
 
 ### Security
 - Cryptographic content integrity verification on every cache restore, failing closed and recompiling cleanly if any cached file is missing or modified.

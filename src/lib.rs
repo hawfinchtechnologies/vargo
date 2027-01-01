@@ -3,6 +3,7 @@
 
 pub mod cargo_config;
 pub mod cargo_driver;
+mod cargo_toml_scan;
 pub mod cas;
 pub mod changed;
 pub mod cli;

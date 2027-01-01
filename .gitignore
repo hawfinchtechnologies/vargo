@@ -1,4 +1,5 @@
 /target/
+/dist/
 /site/
 /.agent-tasks/
 /rust-poc/target/

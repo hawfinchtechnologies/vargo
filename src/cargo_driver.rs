@@ -4,7 +4,10 @@ pub use crate::cargo_config::{
     build_tuning_plan, is_non_dev_profile, splice_changed_packages, TuningPlan,
 };
 
-use crate::cargo_config::{merge_encoded_rustflags, scan_cargo_configs};
+use crate::cargo_config::{
+    detect_cli_config_overrides, detect_env_config_rustflags, merge_encoded_rustflags,
+    resolve_project_dir, scan_cargo_configs,
+};
 use crate::cas::key::query_rustc_version_id;
 use crate::cas::link::ensure_cas_layout;
 use crate::changed::changed_packages;
@@ -29,11 +32,17 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
     }
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let project_dir = resolve_project_dir(&cwd, &opts.cargo_args);
     let self_exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vargo"));
-    let cfg_scan = scan_cargo_configs(&cwd);
+    let cfg_scan = scan_cargo_configs(&project_dir);
+    let (cli_has_rf, cli_wrapper) = detect_cli_config_overrides(&opts.cargo_args);
 
-    // Do not silently overwrite an existing non-vargo RUSTC_WRAPPER (`M10`).
-    if let Some(existing) = detect_external_wrapper(&self_exe, cfg_scan.rustc_wrapper.as_ref()) {
+    // Do not silently overwrite an existing non-vargo RUSTC_WRAPPER (`M10`, `N1`).
+    if let Some(existing) = detect_external_wrapper(
+        &self_exe,
+        cfg_scan.rustc_wrapper.as_ref(),
+        cli_wrapper.as_deref(),
+    ) {
         eprintln!(
             "[vargo] warning: existing rustc wrapper '{existing}' detected; running cargo without overriding wrapper"
         );
@@ -72,7 +81,7 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
 
     let mut cargo_args = opts.cargo_args.clone();
     if opts.changed && subcmd == "test" {
-        match changed_packages(&cwd) {
+        match changed_packages(&project_dir) {
             Ok(pkgs) if pkgs.is_empty() => {
                 eprintln!("[vargo] test --changed: no affected workspace packages");
                 return 0;
@@ -112,12 +121,13 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
     let _ = fs::remove_file(&misses_file);
     let _ = fs::remove_file(&errors_file);
 
-    // Precompute exact `rustc -vV` once per build so wrapper invocations never go stale (`M1`).
+    // Precompute exact `rustc -vV` once per build in `project_dir` so `rust-toolchain.toml` is honored (`M1`, `N5`).
     let rustc_bin = std::env::var("RUSTC")
         .ok()
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "rustc".to_string());
-    let rustc_ver_id = query_rustc_version_id(&rustc_bin, opts.toolchain.as_deref());
+    let rustc_ver_id =
+        query_rustc_version_id(&rustc_bin, opts.toolchain.as_deref(), Some(&project_dir));
 
     let cargo_bin = cargo_executable();
     let mut cmd = Command::new(&cargo_bin);
@@ -145,7 +155,8 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
         cmd.env("CARGO_BUILD_JOBS", jobs.to_string());
     }
 
-    // Preserve `.cargo/config*` rustflags rather than wiping them via CARGO_ENCODED_RUSTFLAGS (`H1`).
+    // Preserve project rustflags from `--config`, `CARGO_BUILD_RUSTFLAGS`, `CARGO_TARGET_*_RUSTFLAGS`,
+    // or `.cargo/config*` rather than wiping them via CARGO_ENCODED_RUSTFLAGS (`H1`, `N1`).
     let env_has_rustflags = std::env::var("CARGO_ENCODED_RUSTFLAGS")
         .ok()
         .filter(|s| !s.is_empty())
@@ -155,17 +166,33 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
             .filter(|s| !s.is_empty())
             .is_some();
 
+    let project_rf_source: Option<String> = if cli_has_rf {
+        Some("--config argument".to_string())
+    } else if let Some(env_var) = detect_env_config_rustflags() {
+        Some(format!("env {env_var}"))
+    } else {
+        cfg_scan
+            .rustflags_source
+            .as_ref()
+            .map(|p| p.display().to_string())
+    };
+
     let mut effective_debug = plan.debug_label.clone();
     let mut effective_linker = plan.linker_name.clone();
-    if !env_has_rustflags && cfg_scan.rustflags_source.is_some() {
-        if let Some(ref src_path) = cfg_scan.rustflags_source {
+    if !env_has_rustflags {
+        if let Some(ref src_label) = project_rf_source {
             eprintln!(
-                "[vargo] preserving project rustflags from {} (skipping vargo rustflags tuning)",
-                src_path.display()
+                "[vargo] preserving project rustflags from {src_label} (skipping vargo rustflags tuning)"
             );
+            effective_debug = "config".to_string();
+            effective_linker = "config".to_string();
+        } else {
+            let encoded_flags = merge_encoded_rustflags(&plan.rustflags);
+            if !encoded_flags.is_empty() {
+                cmd.env_remove("RUSTFLAGS");
+                cmd.env("CARGO_ENCODED_RUSTFLAGS", encoded_flags);
+            }
         }
-        effective_debug = "config".to_string();
-        effective_linker = "config".to_string();
     } else {
         let encoded_flags = merge_encoded_rustflags(&plan.rustflags);
         if !encoded_flags.is_empty() {
@@ -228,12 +255,18 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
 fn detect_external_wrapper(
     self_exe: &Path,
     cfg_wrapper: Option<&(PathBuf, String)>,
+    cli_wrapper: Option<&str>,
 ) -> Option<String> {
     for var in ["RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"] {
         if let Ok(val) = std::env::var(var) {
             if !val.is_empty() && !is_vargo_wrapper(&val, self_exe) {
                 return Some(val);
             }
+        }
+    }
+    if let Some(val) = cli_wrapper {
+        if !val.is_empty() && !is_vargo_wrapper(val, self_exe) {
+            return Some(val.to_string());
         }
     }
     if let Some((_, val)) = cfg_wrapper {

@@ -7,7 +7,9 @@ use crate::cas::link::{
     validate_hex_digest,
 };
 use crate::cas::manifest::{serialize_manifest, BlobRef, CachedEntry, EnvDep, ExtraDep};
-use crate::cas::{normalize_tokens, redact_depfile_env_values};
+use crate::cas::{
+    compute_env_variant_key, normalize_tokens, redact_depfile_env_values, write_envkeys_file,
+};
 use crate::db::CasDb;
 use std::collections::BTreeMap;
 use std::fs;
@@ -120,13 +122,22 @@ pub fn store_entry(
     .into_bytes();
 
     let wire = serialize_manifest(&entry)?;
-    let manifest_rel = format!("entries/{}.manifest", ctx.key);
+    // When `# env-dep:` variables exist, store under a variant key indexed by `<base_key>.envkeys`
+    // so toggling env values hits each variant without churning or purging blobs (`N3`).
+    let storage_key = if entry.env_deps.is_empty() {
+        ctx.key.clone()
+    } else {
+        let env_names: Vec<String> = entry.env_deps.iter().map(|e| e.name.clone()).collect();
+        let merged = write_envkeys_file(cas_dir, &ctx.key, &env_names)?;
+        compute_env_variant_key(&ctx.key, &merged)
+    };
+    let manifest_rel = format!("entries/{storage_key}.manifest");
     let manifest_dst = cas_dir.join(&manifest_rel);
     atomic_write_private(&cas_dir.join("tmp"), &manifest_dst, "m", &wire)
         .map_err(|e| format!("E4001: failed to write cache manifest: {e}"))?;
 
     if let Some(db) = db {
-        db.record_entry(&ctx.key, &ctx.crate_name, &manifest_rel, &db_blobs)?;
+        db.record_entry(&storage_key, &ctx.crate_name, &manifest_rel, &db_blobs)?;
     }
     Ok(())
 }

@@ -4,8 +4,12 @@ mod common;
 
 use common::{vargo_bin, EphemeralDir};
 use std::fs;
+use std::path::Path;
 use std::process::Command;
-use vargo::cargo_config::{inspect_config_text, is_non_dev_profile, splice_changed_packages};
+use vargo::cargo_config::{
+    detect_cli_config_overrides, detect_env_config_rustflags_in, inspect_config_text,
+    is_non_dev_profile, resolve_project_dir, splice_changed_packages,
+};
 use vargo::cargo_driver::build_tuning_plan;
 use vargo::cas::depfile::parse_depfile_full;
 use vargo::cas::key::{compute_cache_key, has_native_link_inputs, rustc_version_id};
@@ -197,4 +201,124 @@ fn l4_missing_home_and_cache_env_returns_e4001() {
     assert!(!out.status.success(), "doctor without HOME must fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("E4001"), "expected E4001, got: {stderr}");
+}
+
+#[test]
+fn n1_unit_detects_env_cli_dotted_and_inline_rustflags() {
+    assert_eq!(
+        detect_env_config_rustflags_in(vec![("CARGO_BUILD_RUSTFLAGS".into(), "--cfg a".into())]),
+        Some("CARGO_BUILD_RUSTFLAGS".into())
+    );
+    assert_eq!(
+        detect_env_config_rustflags_in(vec![(
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS".into(),
+            "-C target-cpu=native".into()
+        )]),
+        Some("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS".into())
+    );
+    assert_eq!(
+        detect_env_config_rustflags_in(vec![
+            ("CARGO_BUILD_RUSTFLAGS".into(), "".into()),
+            ("CARGO_TARGET__RUSTFLAGS".into(), "x".into()),
+            ("OTHER_VAR".into(), "1".into()),
+        ]),
+        None
+    );
+
+    assert_eq!(
+        detect_cli_config_overrides(&[
+            "--config".into(),
+            "build.rustflags=[\"--cfg\",\"a\"]".into()
+        ]),
+        (true, None)
+    );
+    assert_eq!(
+        detect_cli_config_overrides(&[
+            "--config=target.x86_64-unknown-linux-gnu.rustflags=[\"-C\",\"opt-level=2\"]".into()
+        ]),
+        (true, None)
+    );
+    assert_eq!(
+        detect_cli_config_overrides(&[
+            "--config".into(),
+            "build={rustflags=[\"--cfg\",\"x\"]}".into()
+        ]),
+        (true, None)
+    );
+    assert_eq!(
+        detect_cli_config_overrides(&["--config".into(), "build.rustc-wrapper=\"sccache\"".into()]),
+        (false, Some("sccache".into()))
+    );
+    assert_eq!(
+        detect_cli_config_overrides(&[
+            "--".into(),
+            "--config".into(),
+            "build.rustflags=[\"--cfg\",\"ignored\"]".into()
+        ]),
+        (false, None)
+    );
+
+    assert_eq!(
+        inspect_config_text("build.rustflags = [\"--cfg\", \"d\"]\n"),
+        (true, None)
+    );
+    assert_eq!(
+        inspect_config_text(
+            "target.x86_64-unknown-linux-gnu.rustflags = [\"-C\", \"opt-level=2\"]\n"
+        ),
+        (true, None)
+    );
+    assert_eq!(
+        inspect_config_text("target.'cfg(unix)'.rustflags = [\"--cfg\", \"u\"]\n"),
+        (true, None)
+    );
+    assert_eq!(
+        inspect_config_text("build = { jobs = 4, rustflags = [\"--cfg\", \"inline\"] }\n"),
+        (true, None)
+    );
+    assert_eq!(
+        inspect_config_text("build = { rustc-wrapper = \"sccache\" }\n"),
+        (false, Some("sccache".into()))
+    );
+    assert_eq!(
+        inspect_config_text(
+            "target.x86_64-unknown-linux-gnu = { rustflags = [\"--cfg\", \"t\"] }\n"
+        ),
+        (true, None)
+    );
+    assert_eq!(
+        inspect_config_text("build.rustc-wrapper = \"sccache\"\n"),
+        (false, Some("sccache".into()))
+    );
+}
+
+#[test]
+fn n5_unit_resolve_project_dir_from_manifest_path() {
+    let cwd = Path::new("/tmp/unrelated");
+    assert_eq!(
+        resolve_project_dir(cwd, &["--release".into()]),
+        cwd.to_path_buf()
+    );
+    assert_eq!(
+        resolve_project_dir(
+            cwd,
+            &["--manifest-path".into(), "/opt/proj/Cargo.toml".into()]
+        ),
+        Path::new("/opt/proj").to_path_buf()
+    );
+    assert_eq!(
+        resolve_project_dir(cwd, &["--manifest-path=sub/Cargo.toml".into()]),
+        Path::new("/tmp/unrelated/sub").to_path_buf()
+    );
+    assert_eq!(
+        resolve_project_dir(
+            cwd,
+            &[
+                "--".into(),
+                "--manifest-path".into(),
+                "/other/Cargo.toml".into()
+            ]
+        ),
+        cwd.to_path_buf()
+    );
 }
