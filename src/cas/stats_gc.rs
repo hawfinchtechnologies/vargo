@@ -1,0 +1,176 @@
+//! Inode-deduplicated disk statistics and SQLite-backed LRU / full garbage collection.
+
+use crate::cas::link::{ensure_cas_layout, validate_hex_digest};
+use crate::db::{CasDb, DB_FILENAME};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiskStats {
+    pub logical_bytes: u64,
+    pub physical_bytes: u64,
+    pub files: u64,
+    pub unique_inodes: u64,
+    pub saved_pct: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GcReport {
+    pub entries_removed: usize,
+    pub blobs_removed: usize,
+    pub bytes_freed: u64,
+    pub remaining_bytes: u64,
+}
+
+/// Computes deduplicated disk usage across `dirs` using `(dev, ino)` pairs on Unix.
+pub fn compute_disk_stats(dirs: &[PathBuf]) -> DiskStats {
+    let mut seen: HashSet<(u64, u64)> = HashSet::new();
+    let mut logical = 0u64;
+    let mut physical = 0u64;
+    let mut files = 0u64;
+
+    for dir in dirs {
+        walk_dir_stats(dir, &mut seen, &mut logical, &mut physical, &mut files);
+    }
+
+    let saved_pct = if logical > 0 {
+        ((logical.saturating_sub(physical)) as f64 / logical as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    DiskStats {
+        logical_bytes: logical,
+        physical_bytes: physical,
+        files,
+        unique_inodes: seen.len() as u64,
+        saved_pct,
+    }
+}
+
+fn walk_dir_stats(
+    dir: &Path,
+    seen: &mut HashSet<(u64, u64)>,
+    logical: &mut u64,
+    physical: &mut u64,
+    files: &mut u64,
+) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            walk_dir_stats(&p, seen, logical, physical, files);
+        } else if meta.is_file() {
+            *files += 1;
+            let len = meta.len();
+            *logical = logical.saturating_add(len);
+            let key = file_identity(&meta, *files);
+            if seen.insert(key) {
+                *physical = physical.saturating_add(len);
+            }
+        }
+    }
+}
+
+fn file_identity(meta: &fs::Metadata, fallback_seq: u64) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = fallback_seq;
+        (meta.dev(), meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        (0, fallback_seq)
+    }
+}
+
+/// Evicts least-recently-used CAS entries and their orphaned blobs until blob storage
+/// fits within `max_bytes`.
+pub fn gc_lru(cas_dir: &Path, max_bytes: u64) -> Result<GcReport, String> {
+    ensure_cas_layout(cas_dir)?;
+    let db = CasDb::open(cas_dir)?;
+    let blobs_dir = cas_dir.join("blobs");
+
+    let mut current_bytes = compute_disk_stats(std::slice::from_ref(&blobs_dir)).physical_bytes;
+    let mut report = GcReport {
+        remaining_bytes: current_bytes,
+        ..GcReport::default()
+    };
+
+    if current_bytes <= max_bytes {
+        return Ok(report);
+    }
+
+    let lru = db.list_entries_lru()?;
+    for item in lru {
+        if current_bytes <= max_bytes {
+            break;
+        }
+        if validate_hex_digest(&item.cache_key).is_ok() {
+            let mpath = cas_dir
+                .join("entries")
+                .join(format!("{}.manifest", item.cache_key));
+            let _ = fs::remove_file(mpath);
+        }
+        let orphans = db.delete_entry(&item.cache_key)?;
+        report.entries_removed += 1;
+        for (hash, size) in orphans {
+            if validate_hex_digest(&hash).is_ok() {
+                let bpath = blobs_dir.join(&hash);
+                let disk_sz = fs::symlink_metadata(&bpath)
+                    .map(|m| m.len())
+                    .unwrap_or(size);
+                if fs::remove_file(&bpath).is_ok() {
+                    report.blobs_removed += 1;
+                    report.bytes_freed = report.bytes_freed.saturating_add(disk_sz);
+                    current_bytes = current_bytes.saturating_sub(disk_sz);
+                }
+            }
+        }
+    }
+
+    report.remaining_bytes = current_bytes;
+    Ok(report)
+}
+
+/// Completely wipes all CAS blobs, manifests, locks, temp files, and the SQLite index (`PRV-003`).
+pub fn gc_all(cas_dir: &Path) -> Result<(), String> {
+    if !cas_dir.exists() {
+        return Ok(());
+    }
+    let meta = fs::symlink_metadata(cas_dir)
+        .map_err(|e| format!("E4001: failed to inspect cache directory: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err("E5001: refusing to wipe symbolic link cache path".to_string());
+    }
+
+    for sub in ["blobs", "entries", "locks", "tmp"] {
+        let p = cas_dir.join(sub);
+        if p.exists() {
+            fs::remove_dir_all(&p)
+                .map_err(|e| format!("E4001: failed to remove cache subdirectory: {e}"))?;
+        }
+    }
+    for fname in [
+        DB_FILENAME,
+        "index.db-wal",
+        "index.db-shm",
+        "hits.log",
+        "misses.log",
+    ] {
+        let p = cas_dir.join(fname);
+        if p.exists() {
+            let _ = fs::remove_file(&p);
+        }
+    }
+    Ok(())
+}
