@@ -1,0 +1,193 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+
+jobs:
+  verify-tag:
+    name: Verify Tag & Policies
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify tag matches Cargo.toml and Cargo.lock
+        run: |
+          bash tools/bump_version.sh --check
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          CARGO_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ "$TAG_VER" != "$CARGO_VER" ]; then
+            echo "FAIL: tag $GITHUB_REF_NAME does not match Cargo.toml version $CARGO_VER" >&2
+            exit 1
+          fi
+          echo "OK: tag $GITHUB_REF_NAME matches v$CARGO_VER"
+      - name: Run repository lints and static policy audit
+        run: |
+          python3 tools/check_file_length.py
+          python3 tools/docs_disclosure_lint.py
+          python3 tools/policy_audit.py
+          python3 -m unittest tools/test_tools.py
+
+  build-release:
+    name: Build Archive (${{ matrix.target }})
+    needs: [verify-tag]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-24.04
+            archive: tar.gz
+            bin: vargo
+            cross_linux_arm64: false
+            check_hardening: true
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04
+            archive: tar.gz
+            bin: vargo
+            cross_linux_arm64: true
+            check_hardening: true
+          - target: aarch64-apple-darwin
+            os: macos-15
+            archive: tar.gz
+            bin: vargo
+            cross_linux_arm64: false
+            check_hardening: false
+          - target: x86_64-apple-darwin
+            os: macos-15
+            archive: tar.gz
+            bin: vargo
+            cross_linux_arm64: false
+            check_hardening: false
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            archive: zip
+            bin: vargo.exe
+            cross_linux_arm64: false
+            check_hardening: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux aarch64 cross-toolchain
+        if: matrix.cross_linux_arm64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Build stripped release binary (Unix)
+        if: runner.os != 'Windows'
+        env:
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+        run: |
+          EXTRA_LINK=""
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            EXTRA_LINK=" -C link-arg=-Wl,-z,relro,-z,now"
+          fi
+          export RUSTFLAGS="--remap-path-prefix=${HOME}=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${GITHUB_WORKSPACE}=/src --remap-path-prefix=/home=/src --remap-path-prefix=/Users=/src${EXTRA_LINK}"
+          cargo build --release --locked --target "${{ matrix.target }}"
+
+      - name: Build stripped release binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:RUSTFLAGS = "--remap-path-prefix=$($env:USERPROFILE)=/build --remap-path-prefix=$($env:GITHUB_WORKSPACE)=/src"
+          cargo build --release --locked --target "${{ matrix.target }}"
+
+      - name: Verify ELF64 hardening (Linux)
+        if: matrix.check_hardening && runner.os == 'Linux'
+        run: python3 tools/policy_audit.py --check-binary "target/${{ matrix.target }}/release/${{ matrix.bin }}"
+
+      - name: Verify PE32+ hardening (Windows)
+        if: matrix.check_hardening && runner.os == 'Windows'
+        shell: pwsh
+        run: python tools/policy_audit.py --check-binary "target/${{ matrix.target }}/release/${{ matrix.bin }}"
+
+      - name: Package release archive (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          STAGE="vargo-${{ matrix.target }}"
+          mkdir -p "$STAGE" dist-release
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$STAGE/"
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md "$STAGE/"
+          chmod +x "$STAGE/${{ matrix.bin }}"
+          tar -czf "dist-release/${STAGE}.tar.gz" "$STAGE"
+
+      - name: Package release archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "vargo-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path $stage, "dist-release" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "$stage/"
+          Copy-Item LICENSE, THIRD_PARTY_NOTICES.md, README.md "$stage/"
+          Compress-Archive -Path $stage -DestinationPath "dist-release/$stage.zip" -Force
+
+      - name: Upload archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum vargo-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Extract release notes
+        run: |
+          python3 - "${GITHUB_REF_NAME}" <<'PY' > /tmp/release-notes.md
+          import pathlib, re, sys
+
+          tag = sys.argv[1]
+          text = pathlib.Path("docs/release-notes.md").read_text(encoding="utf-8")
+          pattern = re.compile(rf"^## {re.escape(tag)}\b.*?(?=^## |\Z)", re.M | re.S)
+          m = pattern.search(text)
+          body = m.group(0).strip() if m else f"Release {tag} of Vargo."
+          print(body)
+          print()
+          print("### Checksum Verification")
+          print()
+          print("```bash")
+          print("sha256sum -c SHA256SUMS.txt")
+          print("```")
+          PY
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            release-assets/* \
+            --title "Vargo ${GITHUB_REF_NAME}" \
+            --notes-file /tmp/release-notes.md \
+            --verify-tag
