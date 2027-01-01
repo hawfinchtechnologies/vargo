@@ -1,9 +1,11 @@
 //! Sound BLAKE3 CAS key computation with explicit non-secret env allowlist (`REQ-004`, `SEC-004`).
 
-use crate::cas::link::write_private_file;
-use std::fs::{self, File};
-use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+pub use crate::cas::hash::{
+    hash_bytes, hash_env_var_state, hash_file, MAX_SRC_DEPTH, MAX_SRC_FILES,
+};
+
+use crate::cas::hash::collect_regular_files;
+use std::path::Path;
 use std::process::Command;
 
 pub const ALLOWLISTED_ENV_PREFIX: &str = "CARGO_PKG_";
@@ -22,69 +24,100 @@ pub struct KeyContext {
     pub src_file: String,
 }
 
-/// Computes lowercase 64-char BLAKE3 hex digest of an in-memory byte slice.
-pub fn hash_bytes(data: &[u8]) -> String {
-    blake3::hash(data).to_hex().to_string()
-}
-
-/// Streams a file in 64 KiB chunks to compute `(blake3_hex, byte_len)` without OOM.
-pub fn hash_file(path: &Path) -> io::Result<(String, u64)> {
-    let mut file = File::open(path)?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = [0u8; 65536];
-    let mut total = 0u64;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        total = total.saturating_add(n as u64);
-    }
-    Ok((hasher.finalize().to_hex().to_string(), total))
-}
-
 /// Returns true if an environment variable name is explicitly allowlisted for CAS key hashing.
 pub fn is_allowlisted_env(name: &str) -> bool {
     name.starts_with(ALLOWLISTED_ENV_PREFIX) || ALLOWLISTED_ENV_EXACT.contains(&name)
 }
 
-/// Caches `rustc -vV` output keyed by binary path, file size, and mtime.
-pub fn rustc_version_id(cas_dir: &Path, rustc: &str) -> String {
-    let stamp = match fs::metadata(rustc) {
-        Ok(m) => {
-            let mtime = m
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            format!("{rustc}:{}:{mtime}", m.len())
+/// Returns true when a `rustc` invocation links a final artifact (`bin`, `cdylib`, `dylib`,
+/// `staticlib`, or `--test`) against explicit native libraries (`-l`), which must bypass CAS (`H4`).
+pub fn has_native_link_inputs(args: &[String]) -> bool {
+    let mut is_linked_artifact = false;
+    let mut saw_crate_type = false;
+    let mut has_native_lib = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--test" {
+            is_linked_artifact = true;
+            i += 1;
+            continue;
         }
-        Err(_) => rustc.to_string(),
-    };
-    let stamp_hash = hash_bytes(stamp.as_bytes());
-    let ver_file = cas_dir
-        .join("tmp")
-        .join(format!("ver_{}.txt", &stamp_hash[..16]));
-    if let Ok(cached) = fs::read_to_string(&ver_file) {
-        if !cached.is_empty() {
-            return cached;
+        if a == "--crate-type" && i + 1 < args.len() {
+            saw_crate_type = true;
+            if crate_type_is_linked(&args[i + 1]) {
+                is_linked_artifact = true;
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(ct) = a.strip_prefix("--crate-type=") {
+            saw_crate_type = true;
+            if crate_type_is_linked(ct) {
+                is_linked_artifact = true;
+            }
+            i += 1;
+            continue;
+        }
+        if a == "-l" && i + 1 < args.len() {
+            has_native_lib = true;
+            i += 2;
+            continue;
+        }
+        if a.starts_with("-l") && a.len() > 2 {
+            has_native_lib = true;
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+
+    // `rustc` defaults to `bin` when no `--crate-type` is specified.
+    if !saw_crate_type {
+        is_linked_artifact = true;
+    }
+    is_linked_artifact && has_native_lib
+}
+
+fn crate_type_is_linked(spec: &str) -> bool {
+    spec.split(',')
+        .any(|ct| matches!(ct.trim(), "bin" | "cdylib" | "dylib" | "staticlib"))
+}
+
+/// Returns the active `rustc -vV` identity (`M1`).
+/// Prefers `VARGO_RUSTC_VERSION_ID` computed once per build by `run_cargo`; otherwise
+/// invokes `rustc -vV` directly so rustup proxies and `+toolchain` switches never go stale.
+pub fn rustc_version_id(_cas_dir: &Path, rustc: &str) -> String {
+    if let Ok(precomputed) = std::env::var("VARGO_RUSTC_VERSION_ID") {
+        if !precomputed.is_empty() {
+            return precomputed;
         }
     }
-    let out = Command::new(rustc)
-        .arg("-vV")
+    query_rustc_version_id(rustc, None)
+}
+
+/// Executes `rustc [+toolchain] -vV` directly to obtain the exact compiler fingerprint.
+pub fn query_rustc_version_id(rustc: &str, toolchain: Option<&str>) -> String {
+    let mut cmd = Command::new(rustc);
+    if let Some(tc) = toolchain {
+        cmd.arg(tc);
+    }
+    cmd.arg("-vV")
         .output()
+        .ok()
+        .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default();
-    if !out.is_empty() {
-        let _ = write_private_file(&ver_file, out.as_bytes());
-    }
-    out
+        .unwrap_or_default()
 }
 
 /// Computes a deterministic, worktree-portable BLAKE3 cache key for a `rustc` invocation.
+/// Returns `None` when caching must be skipped (e.g., native link inputs or source cap exceeded).
 pub fn compute_cache_key(cas_dir: &Path, rustc: &str, args: &[String]) -> Option<KeyContext> {
+    if has_native_link_inputs(args) {
+        return None;
+    }
+
     let mut out_dir = String::new();
     let mut crate_name = String::new();
     let mut extra_filename = String::new();
@@ -162,10 +195,13 @@ pub fn compute_cache_key(cas_dir: &Path, rustc: &str, args: &[String]) -> Option
     if out_dir.is_empty() || crate_name.is_empty() || src_file.is_empty() {
         return None;
     }
-
-    hash_crate_sources(&mut hasher, Path::new(&src_file));
+    if !hash_crate_sources(&mut hasher, Path::new(&src_file)) {
+        return None;
+    }
     hash_allowlisted_env(&mut hasher);
-    hash_build_out_dir(&mut hasher);
+    if !hash_build_out_dir(&mut hasher) {
+        return None;
+    }
 
     Some(KeyContext {
         key: hasher.finalize().to_hex().to_string(),
@@ -176,15 +212,16 @@ pub fn compute_cache_key(cas_dir: &Path, rustc: &str, args: &[String]) -> Option
     })
 }
 
-fn hash_crate_sources(hasher: &mut blake3::Hasher, src_path: &Path) {
+fn hash_crate_sources(hasher: &mut blake3::Hasher, src_path: &Path) -> bool {
     let base = src_path.parent().unwrap_or_else(|| Path::new("."));
     let mut rs_files = Vec::new();
-    collect_regular_files(base, Some("rs"), &mut rs_files);
+    if !collect_regular_files(base, Some("rs"), 0, &mut rs_files) {
+        return false;
+    }
     if rs_files.is_empty() && src_path.is_file() {
         rs_files.push(src_path.to_path_buf());
     }
     rs_files.sort();
-
     for f in &rs_files {
         if let Ok((digest, len)) = hash_file(f) {
             let rel = f.strip_prefix(base).unwrap_or(f);
@@ -196,6 +233,7 @@ fn hash_crate_sources(hasher: &mut blake3::Hasher, src_path: &Path) {
             hasher.update(b"\0");
         }
     }
+    true
 }
 
 fn hash_allowlisted_env(hasher: &mut blake3::Hasher) {
@@ -212,18 +250,19 @@ fn hash_allowlisted_env(hasher: &mut blake3::Hasher) {
     }
 }
 
-fn hash_build_out_dir(hasher: &mut blake3::Hasher) {
+fn hash_build_out_dir(hasher: &mut blake3::Hasher) -> bool {
     let Ok(build_out_dir) = std::env::var("OUT_DIR") else {
-        return;
+        return true;
     };
     let root = Path::new(&build_out_dir);
     if !root.is_dir() {
-        return;
+        return true;
     }
     let mut gen_files = Vec::new();
-    collect_regular_files(root, None, &mut gen_files);
+    if !collect_regular_files(root, None, 0, &mut gen_files) {
+        return false;
+    }
     gen_files.sort();
-
     for gf in &gen_files {
         if let Ok((digest, len)) = hash_file(gf) {
             let rel = gf.strip_prefix(root).unwrap_or(gf);
@@ -235,29 +274,5 @@ fn hash_build_out_dir(hasher: &mut blake3::Hasher) {
             hasher.update(b"\0");
         }
     }
-}
-
-/// Recursively collects regular files without following symbolic links.
-fn collect_regular_files(dir: &Path, ext_filter: Option<&str>, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    for entry in rd.flatten() {
-        let p = entry.path();
-        let Ok(meta) = fs::symlink_metadata(&p) else {
-            continue;
-        };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
-        if meta.is_dir() {
-            collect_regular_files(&p, ext_filter, out);
-        } else if meta.is_file() {
-            let keep = match ext_filter {
-                Some(ext) => p.extension().and_then(|e| e.to_str()) == Some(ext),
-                None => true,
-            };
-            if keep {
-                out.push(p);
-            }
-        }
-    }
+    true
 }

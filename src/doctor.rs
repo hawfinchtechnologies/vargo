@@ -1,7 +1,7 @@
 //! Environment diagnostics (`vargo doctor`) and setup snippet generator (`vargo init`).
 
 use crate::cas::link::{ensure_cas_layout, probe_hardlink_support};
-use crate::linker::detect_fast_linker;
+use crate::linker::{detect_fast_linker, probe_clang_ld_path_support};
 use crate::ram_guard::mem_probe::probe_mem_mb;
 use crate::ram_guard::{allowed_slots_for, RamConfig};
 use std::path::Path;
@@ -17,8 +17,17 @@ pub fn run_doctor(cas_dir: &Path) -> Result<String, String> {
     let ram_cfg = RamConfig::from_env();
     let slots = allowed_slots_for(mem.avail_mb, ram_cfg);
     let linker = detect_fast_linker();
+    let clang_ld_path = match probe_clang_ld_path_support() {
+        Some(true) => "supported",
+        Some(false) => "unsupported (clang < 12)",
+        None => "clang not found",
+    };
 
-    let cargo_ver = tool_version("cargo");
+    let cargo_bin = std::env::var("CARGO")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "cargo".to_string());
+    let cargo_ver = tool_version(&cargo_bin);
     let rustc_ver = tool_version("rustc");
 
     let mut out = String::new();
@@ -43,6 +52,7 @@ pub fn run_doctor(cas_dir: &Path) -> Result<String, String> {
         slots, ram_cfg.reserve_mb, ram_cfg.per_job_mb, ram_cfg.max_jobs
     ));
     out.push_str(&format!("linker:         {}\n", linker.name));
+    out.push_str(&format!("clang_ld_path:  {clang_ld_path}\n"));
     out.push_str(&format!("cargo:          {cargo_ver}\n"));
     out.push_str(&format!("rustc:          {rustc_ver}\n"));
     Ok(out)

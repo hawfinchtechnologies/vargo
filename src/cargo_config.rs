@@ -1,0 +1,262 @@
+//! `.cargo/config.toml` scanner and pure Cargo tuning plan helpers (`H1`, `H2`, `M8`, `M9`, `M10`).
+
+use crate::cli::CargoOpts;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+const MAX_CONFIG_BYTES: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CargoConfigScan {
+    pub rustflags_source: Option<PathBuf>,
+    pub rustc_wrapper: Option<(PathBuf, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TuningPlan {
+    pub rustflags: Vec<String>,
+    pub build_jobs: Option<usize>,
+    pub linker_name: String,
+    pub incremental_off: bool,
+    pub mode: String,
+    pub debug_label: String,
+}
+
+/// Scans project ancestor `.cargo/config[.toml]` files and user `CARGO_HOME` config
+/// for configured `rustflags` (`[build]` or `[target.*]`) and `[build] rustc-wrapper`.
+pub fn scan_cargo_configs(cwd: &Path) -> CargoConfigScan {
+    let mut scan = CargoConfigScan::default();
+    for path in candidate_config_paths(cwd) {
+        let Some(text) = read_bounded_text(&path) else {
+            continue;
+        };
+        let (has_rf, wrapper) = inspect_config_text(&text);
+        if has_rf && scan.rustflags_source.is_none() {
+            scan.rustflags_source = Some(path.clone());
+        }
+        if let Some(w) = wrapper {
+            if scan.rustc_wrapper.is_none() {
+                scan.rustc_wrapper = Some((path.clone(), w));
+            }
+        }
+        if scan.rustflags_source.is_some() && scan.rustc_wrapper.is_some() {
+            break;
+        }
+    }
+    scan
+}
+
+/// Parses TOML text to detect `rustflags` under `[build]`/`[target.*]` and `rustc-wrapper` under `[build]`.
+pub fn inspect_config_text(text: &str) -> (bool, Option<String>) {
+    let mut section = String::new();
+    let mut has_rustflags = false;
+    let mut wrapper: Option<String> = None;
+
+    for raw_line in text.lines() {
+        let line = strip_toml_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let inner = line.trim_start_matches('[').trim_end_matches(']').trim();
+            section = inner.to_string();
+            continue;
+        }
+
+        let Some((raw_key, raw_val)) = line.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().trim_matches('"').trim_matches('\'');
+        let val = raw_val.trim();
+
+        let in_build = section == "build";
+        let in_target = section == "target" || section.starts_with("target.");
+
+        if (in_build || in_target) && key == "rustflags" {
+            has_rustflags = true;
+        }
+        if in_build && (key == "rustc-wrapper" || key == "rustc-workspace-wrapper") {
+            let unquoted = val.trim_matches('"').trim_matches('\'').trim();
+            if !unquoted.is_empty() && wrapper.is_none() {
+                wrapper = Some(unquoted.to_string());
+            }
+        }
+    }
+    (has_rustflags, wrapper)
+}
+
+/// Returns true if the Cargo invocation targets a non-dev profile (`--release`, `-r`, `bench`,
+/// or `--profile <name>` / `--profile=<name>` where `<name>` is neither `dev` nor `test`) (`M9`).
+pub fn is_non_dev_profile(subcmd: &str, cargo_args: &[String]) -> bool {
+    if subcmd == "bench" {
+        return true;
+    }
+    let mut i = 0usize;
+    while i < cargo_args.len() {
+        let a = &cargo_args[i];
+        if a == "--" {
+            break;
+        }
+        if a == "--release" || a == "-r" {
+            return true;
+        }
+        if a == "--profile" {
+            if let Some(name) = cargo_args.get(i + 1) {
+                if name != "dev" && name != "test" {
+                    return true;
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(name) = a.strip_prefix("--profile=") {
+            if name != "dev" && name != "test" {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Splices `-p <pkg>` flags before the first `--` separator in `cargo_args` (`H2`).
+pub fn splice_changed_packages(cargo_args: &mut Vec<String>, pkgs: &[String]) {
+    let insert_at = cargo_args
+        .iter()
+        .position(|a| a == "--")
+        .unwrap_or(cargo_args.len());
+    let mut flags = Vec::with_capacity(pkgs.len() * 2);
+    for pkg in pkgs {
+        flags.push("-p".to_string());
+        flags.push(pkg.clone());
+    }
+    cargo_args.splice(insert_at..insert_at, flags);
+}
+
+/// Computes the cold-build tuning flags for a Cargo invocation (pure and unit-testable).
+pub fn build_tuning_plan(
+    subcmd: &str,
+    opts: &CargoOpts,
+    slots: usize,
+    linker_name: String,
+    linker_flags: Vec<String>,
+) -> TuningPlan {
+    let is_release = is_non_dev_profile(subcmd, &opts.cargo_args);
+    let user_set_jobs = opts
+        .cargo_args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a == "-j" || a == "--jobs" || a.starts_with("-j") || a.starts_with("--jobs="));
+
+    let mut rustflags = Vec::new();
+    if !opts.no_fast_linker {
+        rustflags.extend(linker_flags);
+    }
+
+    let mut build_jobs = None;
+    let (mode, debug_label) = if is_release {
+        ("release".to_string(), "profile".to_string())
+    } else if opts.strict {
+        ("strict".to_string(), "profile".to_string())
+    } else if opts.fast_dev {
+        rustflags.push("-C".to_string());
+        rustflags.push("debuginfo=0".to_string());
+        if !user_set_jobs {
+            build_jobs = Some(slots.clamp(1, 4));
+        }
+        ("fast-dev".to_string(), "0".to_string())
+    } else {
+        rustflags.push("-C".to_string());
+        rustflags.push("debuginfo=line-tables-only".to_string());
+        if !user_set_jobs {
+            build_jobs = Some(slots.clamp(1, 6));
+        }
+        ("default".to_string(), "line-tables-only".to_string())
+    };
+
+    TuningPlan {
+        rustflags,
+        build_jobs,
+        linker_name: if opts.no_fast_linker {
+            "default-ld".to_string()
+        } else {
+            linker_name
+        },
+        incremental_off: !opts.strict,
+        mode,
+        debug_label,
+    }
+}
+
+pub fn merge_encoded_rustflags(extra: &[String]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Ok(existing) = std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+        if !existing.is_empty() {
+            parts.extend(existing.split('\x1f').map(String::from));
+        }
+    } else if let Ok(existing) = std::env::var("RUSTFLAGS") {
+        parts.extend(existing.split_whitespace().map(String::from));
+    }
+    parts.extend(extra.iter().cloned());
+    parts.join("\x1f")
+}
+
+fn candidate_config_paths(cwd: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let start = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    for dir in start.ancestors() {
+        let dot_cargo = dir.join(".cargo");
+        out.push(dot_cargo.join("config.toml"));
+        out.push(dot_cargo.join("config"));
+    }
+
+    if let Ok(ch) = std::env::var("CARGO_HOME") {
+        if !ch.is_empty() {
+            let p = PathBuf::from(ch);
+            out.push(p.join("config.toml"));
+            out.push(p.join("config"));
+        }
+    } else if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            let p = PathBuf::from(home).join(".cargo");
+            out.push(p.join("config.toml"));
+            out.push(p.join("config"));
+        }
+    }
+    out
+}
+
+fn read_bounded_text(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_CONFIG_BYTES {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(meta.len().min(65536) as usize);
+    file.take(MAX_CONFIG_BYTES + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > MAX_CONFIG_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_double => escaped = true,
+            '"' if !in_single => in_double = !in_double,
+            '\'' if !in_double => in_single = !in_single,
+            '#' if !in_single && !in_double => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}

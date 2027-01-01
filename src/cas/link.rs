@@ -1,4 +1,4 @@
-//! Hardlink / copy fallback, path confinement, and 0700/0600 permission enforcement.
+//! Hardlink / copy fallback, path confinement, and 0700/0600/0444 permission enforcement.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -9,15 +9,17 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Creates `dir` (and parents) with `0700` permissions on Unix and refuses symlinks or
 /// group/world-accessible directories (`SEC-003`).
+/// Returns `E5001` strictly for security violations (symlinks, non-dir, unsafe perms)
+/// and `E4001` for non-security filesystem I/O failures (read-only FS, disk full).
 pub fn ensure_secure_dir(dir: &Path) -> Result<(), String> {
     if !dir.exists() {
         fs::create_dir_all(dir)
-            .map_err(|e| format!("E5001: failed to create cache directory: {e}"))?;
+            .map_err(|e| format!("E4001: failed to create cache directory: {e}"))?;
         set_private_dir_perms(dir)?;
     }
 
     let meta = fs::symlink_metadata(dir)
-        .map_err(|e| format!("E5001: failed to inspect cache directory: {e}"))?;
+        .map_err(|e| format!("E4001: failed to inspect cache directory: {e}"))?;
     if meta.file_type().is_symlink() {
         return Err("E5001: cache directory must not be a symbolic link".to_string());
     }
@@ -44,7 +46,7 @@ pub fn verify_private_dir_perms(dir: &Path) -> Result<(), String> {
     {
         use std::os::unix::fs::PermissionsExt;
         let meta = fs::symlink_metadata(dir)
-            .map_err(|e| format!("E5001: failed to read directory permissions: {e}"))?;
+            .map_err(|e| format!("E4001: failed to read directory permissions: {e}"))?;
         let mode = meta.permissions().mode() & 0o777;
         if (mode & 0o077) != 0 {
             return Err(format!(
@@ -65,7 +67,7 @@ pub fn set_private_dir_perms(dir: &Path) -> Result<(), String> {
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("E5001: failed to set 0700 permissions: {e}"))?;
+            .map_err(|e| format!("E4001: failed to set 0700 permissions: {e}"))?;
     }
     #[cfg(not(unix))]
     {
@@ -86,6 +88,34 @@ pub fn set_private_file_perms(path: &Path) -> io::Result<()> {
         let _ = path;
     }
     Ok(())
+}
+
+/// Sets read-only permissions (`0444`, or `0555` if executable) on a stored CAS blob so
+/// accidental in-place edits (`strip`/`patchelf`) cannot silently mutate shared inodes (`M3`).
+pub fn set_readonly_blob_perms(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let cur = fs::symlink_metadata(path)?.permissions().mode();
+        let mode = if (cur & 0o111) != 0 { 0o555 } else { 0o444 };
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+/// Removes a file, clearing read-only permissions first if needed (e.g. `0444` blobs).
+pub fn remove_file_force(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(first_err) => {
+            let _ = set_private_file_perms(path);
+            fs::remove_file(path).map_err(|_| first_err)
+        }
+    }
 }
 
 /// Validates that an artifact filename is a single safe path component (`SEC-002`).
@@ -174,8 +204,9 @@ pub fn atomic_write_private(
     Ok(())
 }
 
-/// Hardlinks `src` to `dst`, falling back to a full copy on cross-device (`EXDEV`) or
-/// filesystems without hardlink support. Refuses symlink sources.
+/// Atomically hardlinks `src` to `dst` via a sibling temp file and `rename` (`L5`),
+/// falling back to a full copy on cross-device (`EXDEV`) or filesystems without hardlinks.
+/// Refuses symlink sources and symlink destinations.
 pub fn hardlink_or_copy(src: &Path, dst: &Path) -> io::Result<()> {
     let src_meta = fs::symlink_metadata(src)?;
     if src_meta.file_type().is_symlink() || !src_meta.is_file() {
@@ -184,18 +215,30 @@ pub fn hardlink_or_copy(src: &Path, dst: &Path) -> io::Result<()> {
             "source artifact is not a regular file",
         ));
     }
-    if dst.exists() {
-        let dst_meta = fs::symlink_metadata(dst)?;
+    if let Ok(dst_meta) = fs::symlink_metadata(dst) {
         if dst_meta.file_type().is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "refusing to overwrite symbolic link",
             ));
         }
-        fs::remove_file(dst)?;
     }
-    if fs::hard_link(src, dst).is_err() {
-        fs::copy(src, dst)?;
+
+    let dst_dir = dst.parent().unwrap_or_else(|| Path::new("."));
+    let pid = std::process::id();
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dst_dir.join(format!(".vargo_tmp_{pid}_{seq}"));
+    let _ = remove_file_force(&tmp);
+
+    if fs::hard_link(src, &tmp).is_err() {
+        if let Err(e) = fs::copy(src, &tmp) {
+            let _ = remove_file_force(&tmp);
+            return Err(e);
+        }
+    }
+    if let Err(e) = fs::rename(&tmp, dst) {
+        let _ = remove_file_force(&tmp);
+        return Err(e);
     }
     Ok(())
 }

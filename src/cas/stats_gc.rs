@@ -1,6 +1,8 @@
 //! Inode-deduplicated disk statistics and SQLite-backed LRU / full garbage collection.
 
-use crate::cas::link::{ensure_cas_layout, validate_hex_digest};
+use crate::cas::link::{
+    ensure_cas_layout, remove_file_force, set_private_file_perms, validate_hex_digest,
+};
 use crate::db::{CasDb, DB_FILENAME};
 use std::collections::HashSet;
 use std::fs;
@@ -129,7 +131,7 @@ pub fn gc_lru(cas_dir: &Path, max_bytes: u64) -> Result<GcReport, String> {
                 let disk_sz = fs::symlink_metadata(&bpath)
                     .map(|m| m.len())
                     .unwrap_or(size);
-                if fs::remove_file(&bpath).is_ok() {
+                if remove_file_force(&bpath).is_ok() {
                     report.blobs_removed += 1;
                     report.bytes_freed = report.bytes_freed.saturating_add(disk_sz);
                     current_bytes = current_bytes.saturating_sub(disk_sz);
@@ -156,6 +158,7 @@ pub fn gc_all(cas_dir: &Path) -> Result<(), String> {
     for sub in ["blobs", "entries", "locks", "tmp"] {
         let p = cas_dir.join(sub);
         if p.exists() {
+            make_tree_writable(&p);
             fs::remove_dir_all(&p)
                 .map_err(|e| format!("E4001: failed to remove cache subdirectory: {e}"))?;
         }
@@ -169,8 +172,26 @@ pub fn gc_all(cas_dir: &Path) -> Result<(), String> {
     ] {
         let p = cas_dir.join(fname);
         if p.exists() {
-            let _ = fs::remove_file(&p);
+            let _ = remove_file_force(&p);
         }
     }
     Ok(())
+}
+
+fn make_tree_writable(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            make_tree_writable(&p);
+        } else if meta.is_file() {
+            let _ = set_private_file_perms(&p);
+        }
+    }
 }

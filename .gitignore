@@ -11,3 +11,6 @@
 *.db-wal
 __pycache__/
 *.pyc
+
+# Local code review notes (not tracked)
+/review/

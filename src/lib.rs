@@ -1,6 +1,7 @@
 //! Vargo: drop-in Cargo build accelerator with sound hardlink CAS, live RAM Guard,
 //! cold-build tuning, and automatic fast-linker selection.
 
+pub mod cargo_config;
 pub mod cargo_driver;
 pub mod cas;
 pub mod changed;

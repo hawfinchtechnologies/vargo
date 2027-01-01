@@ -9,7 +9,8 @@ use vargo::cas::depfile::{parse_depfile_bytes, MAX_DEPFILE_BYTES};
 use vargo::cas::key::hash_bytes;
 use vargo::cas::link::{ensure_cas_layout, validate_artifact_name};
 use vargo::cas::manifest::{
-    parse_manifest_bytes, serialize_manifest, BlobRef, CachedEntry, ExtraDep, MAX_MANIFEST_BYTES,
+    parse_manifest_bytes, serialize_manifest, BlobRef, CachedEntry, EnvDep, ExtraDep,
+    MAX_MANIFEST_BYTES,
 };
 use vargo::cas::restore_verified;
 use vargo::cas::stats_gc::{compute_disk_stats, gc_lru};
@@ -66,6 +67,10 @@ fn manifest_round_trip_and_disk_stats_dedup() {
         )],
         extra_deps: vec![ExtraDep {
             path: "assets/data.bin".to_string(),
+            hash: hash.clone(),
+        }],
+        env_deps: vec![EnvDep {
+            name: "BUILD_STAMP".to_string(),
             hash,
         }],
         stdout: b"ok\n".to_vec(),

@@ -108,7 +108,21 @@ fn linker_priority_detection() {
     );
 
     make_exec(&bin.join("wild"));
-    make_exec(&bin.join("clang"));
+    // Old clang (< 12) does not support `--ld-path=`: must fall back to mold.
+    make_exec_script(
+        &bin.join("clang"),
+        "#!/bin/sh\necho 'clang version 10.0.1'\n",
+    );
+    assert_eq!(
+        detect_fast_linker_in_dirs(std::slice::from_ref(&bin)).name,
+        "mold"
+    );
+
+    // Modern clang (>= 12) supports `--ld-path=`: selects wild.
+    make_exec_script(
+        &bin.join("clang"),
+        "#!/bin/sh\necho 'clang version 18.1.3'\n",
+    );
     let c_wild = detect_fast_linker_in_dirs(std::slice::from_ref(&bin));
     assert_eq!(c_wild.name, "wild");
     assert!(c_wild.rustflags.iter().any(|f| f.contains("--ld-path=")));
@@ -181,7 +195,11 @@ fn changed_reverse_dependency_closure_and_metadata_parser() {
 }
 
 fn make_exec(path: &std::path::Path) {
-    fs::write(path, b"#!/bin/sh\n").unwrap();
+    make_exec_script(path, "#!/bin/sh\n");
+}
+
+fn make_exec_script(path: &std::path::Path, body: &str) {
+    fs::write(path, body.as_bytes()).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

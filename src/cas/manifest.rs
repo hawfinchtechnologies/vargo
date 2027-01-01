@@ -23,13 +23,34 @@ pub struct ExtraDep {
     pub hash: String,
 }
 
+/// Hashed environment dependency from `.d` `# env-dep:` lines (never stores raw values, `SEC-004`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvDep {
+    pub name: String,
+    pub hash: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CachedEntry {
     pub blobs: Vec<BlobRef>,
     pub texts: Vec<(String, Vec<u8>)>,
     pub extra_deps: Vec<ExtraDep>,
+    pub env_deps: Vec<EnvDep>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+}
+
+/// Validates an environment variable name stored in a manifest `V` record.
+pub fn validate_env_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 256
+        || name
+            .bytes()
+            .any(|b| b == 0 || b == b'\t' || b == b'\n' || b == b'\r')
+    {
+        return Err("E3002: unsafe environment dependency name in manifest".to_string());
+    }
+    Ok(())
 }
 
 /// Reads and parses a manifest file from disk with a hard 8 MB size cap.
@@ -84,6 +105,14 @@ pub fn parse_manifest_bytes(data: &[u8]) -> Result<CachedEntry, String> {
         match parts.as_slice() {
             ["V", "2"] => {
                 saw_version = true;
+            }
+            ["V", name, hash] => {
+                validate_env_name(name)?;
+                validate_hex_digest(hash)?;
+                entry.env_deps.push(EnvDep {
+                    name: (*name).to_string(),
+                    hash: (*hash).to_string(),
+                });
             }
             ["B", name, hash, size_s] => {
                 validate_artifact_name(name)?;
@@ -179,6 +208,12 @@ pub fn serialize_manifest(entry: &CachedEntry) -> Result<Vec<u8>, String> {
         let _ = writeln!(buf, "D\t{}\t{}", dep.hash, pb.len());
         buf.extend_from_slice(pb);
         buf.push(b'\n');
+    }
+
+    for env_dep in &entry.env_deps {
+        validate_env_name(&env_dep.name)?;
+        validate_hex_digest(&env_dep.hash)?;
+        let _ = writeln!(buf, "V\t{}\t{}", env_dep.name, env_dep.hash);
     }
 
     for (name, bytes) in &entry.texts {

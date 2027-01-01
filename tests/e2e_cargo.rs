@@ -142,10 +142,17 @@ fn test_sec_001_e2e_corrupted_blob_auto_recovers_via_fresh_compile() {
         .expect("cold build");
     assert!(cold.status.success());
 
-    // Corrupt every blob in CAS.
+    // Corrupt every blob in CAS (make writable first since M3 stores blobs read-only).
     for entry in fs::read_dir(cas.join("blobs")).unwrap().flatten() {
         let p = entry.path();
         if p.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::symlink_metadata(&p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode & 0o222, 0, "stored CAS blob must be read-only (M3)");
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+            }
             let mut data = fs::read(&p).unwrap();
             if let Some(first) = data.first_mut() {
                 *first ^= 0xAA;
