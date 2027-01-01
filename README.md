@@ -8,7 +8,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-brightgreen.svg)](docs/getting-started/install.md)
 [![Zero Telemetry](https://img.shields.io/badge/telemetry-none%20(100%25%20local)-green.svg)](docs/security.md)
 
-Vargo is a single-binary (~1.9 MiB), daemon-free drop-in accelerator for Cargo workspaces. Replace `cargo` with `vargo` to get live out-of-memory protection, a verified zero-copy hardlink artifact cache, automatic cold-build tuning, automatic fast-linker wiring, and diff-aware workspace testing — with zero `Cargo.toml` edits, zero background services, and zero network calls.
+**Vargo** (*Velocity Cargo*) is a single-binary (~1.9 MiB), daemon-free drop-in accelerator for Cargo workspaces. Replace `cargo` with `vargo` to get live out-of-memory protection, a verified zero-copy hardlink artifact cache, automatic cold-build tuning, automatic fast-linker wiring, and diff-aware workspace testing — with zero `Cargo.toml` edits, zero background services, and zero network calls.
 
 > **Scope & Safety:** Vargo is built for developer laptops, low-RAM CI runners, and multi-worktree / AI-agent workflows. For production release builds, use `vargo build --release --strict` or `VARGO_DISABLE=1`. **If anything ever looks unexpected, run `VARGO_DISABLE=1 vargo ...` to bypass immediately.**
 
