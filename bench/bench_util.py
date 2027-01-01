@@ -3,22 +3,81 @@
 from __future__ import annotations
 
 import os
+import platform
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 
+def bench_scratch_dir(env: dict[str, str] | None = None) -> Path:
+    src = env if env is not None else os.environ
+    raw = src.get("VARGO_BENCH_SCRATCH") or src.get("KIROCREW_SCRATCH") or tempfile.gettempdir()
+    return Path(raw)
+
+
 def build_env() -> dict[str, str]:
     env = os.environ.copy()
-    scratch = env.get("KIROCREW_SCRATCH", "")
+    scratch = bench_scratch_dir(env)
     extra = []
-    if scratch:
-        extra.append(f"{scratch}/bin")
-        extra.append(f"{scratch}/blood")
-    env["PATH"] = ":".join(extra + [env.get("PATH", "")])
+    for sub in ("bin", "blood"):
+        cand = scratch / sub
+        if cand.is_dir():
+            extra.append(str(cand))
+    if extra:
+        env["PATH"] = ":".join(extra + [env.get("PATH", "")])
     return env
+
+
+def git_head_sha(repo: Path) -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _total_ram_mib() -> float:
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    return round(int(line.split()[1]) / 1024.0, 1)
+    except OSError:
+        pass
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        return round((pages * page_size) / (1024.0 * 1024.0), 1)
+    except (AttributeError, OSError, ValueError):
+        return 0.0
+
+
+def collect_host_metadata(repo: Path | None = None, env: dict[str, str] | None = None) -> dict:
+    run_env = env if env is not None else os.environ.copy()
+
+    def _tool_ver(cmd: list[str]) -> str:
+        try:
+            return subprocess.check_output(cmd, env=run_env, text=True).strip()
+        except (OSError, subprocess.CalledProcessError):
+            return "unknown"
+
+    meta: dict = {
+        "os": platform.system(),
+        "arch": platform.machine(),
+        "cpu_count": os.cpu_count() or 1,
+        "total_ram_mib": _total_ram_mib(),
+        "rustc": _tool_ver(["rustc", "--version"]),
+        "cargo": _tool_ver(["cargo", "--version"]),
+    }
+    if repo is not None:
+        meta["repo_commit"] = git_head_sha(repo)
+    return meta
 
 
 def proc_tree_rss_kb(root_pid: int) -> int:
@@ -145,12 +204,13 @@ def verify_fixture_bin(target_dir: Path, expected_checksum: str | None) -> str:
 
 
 def parse_rfb_summary(stderr: str) -> dict:
-    m = re.search(r"hits=(\d+)\s+misses=(\d+)\s+linker=(\S+).*ram_slots=(\d+)", stderr)
-    if not m:
-        return {"hits": 0, "misses": 0, "linker": "unknown", "ram_slots": 0}
+    m_hits = re.search(r"\bhits=(\d+)", stderr)
+    m_misses = re.search(r"\bmisses=(\d+)", stderr)
+    m_linker = re.search(r"\blinker=(\S+)", stderr)
+    m_slots = re.search(r"\bram_slots=(\d+)", stderr)
     return {
-        "hits": int(m.group(1)),
-        "misses": int(m.group(2)),
-        "linker": m.group(3),
-        "ram_slots": int(m.group(4)),
+        "hits": int(m_hits.group(1)) if m_hits else 0,
+        "misses": int(m_misses.group(1)) if m_misses else 0,
+        "linker": m_linker.group(1) if m_linker else "unknown",
+        "ram_slots": int(m_slots.group(1)) if m_slots else 0,
     }

@@ -69,7 +69,7 @@ jobs:
       - name: Rust format & clippy
         run: |
           cargo fmt --check
-          cargo clippy --all-targets -- -D warnings
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Build public documentation strictly
         run: |
           python3 -m pip install --no-cache-dir mkdocs-material==9.5.49
@@ -88,7 +88,7 @@ jobs:
         with:
           toolchain: "1.100.1"
       - name: Run full test suite
-        run: cargo test --all-targets -- --test-threads=2
+        run: cargo test --locked --all-targets -- --test-threads=2
 
   fuzz-smoke:
     name: Parser Fuzz Smoke
@@ -101,7 +101,7 @@ jobs:
       - name: Compile all parser fuzz targets and run seed corpus smoke tests
         run: |
           cargo check --manifest-path fuzz/Cargo.toml --bins
-          cargo test --test cas_unit fuzz_corpus_seeds_parse_without_panicking
+          cargo test --locked --test cas_unit fuzz_corpus_seeds_parse_without_panicking
 
   release-and-hardening:
     name: Release Build & Binary Hardening

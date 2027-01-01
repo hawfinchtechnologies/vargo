@@ -50,6 +50,25 @@ chmod 700 "${VARGO_CAS_DIR:-$HOME/.cache/vargo}"
 
 Never point `VARGO_CAS_DIR` at a shared world-writable directory such as `/tmp`.
 
+## Permission denied when running `strip`, `patchelf`, or `objcopy`
+
+Cached artifacts restored into `target/` are read-only (`0444`) hardlinks sharing an inode with Vargo's cache. Modifying them in place is intentionally blocked so the shared cache cannot be silently corrupted.
+
+- **Fix**: Copy the binary to a staging path before stripping or patching it (`cp target/release/mybin dist/mybin && strip dist/mybin`), or write to a new file and rename it into place.
+
+## Existing `RUSTC_WRAPPER` or `.cargo/config.toml` rustflags
+
+- **Existing wrapper**: If `RUSTC_WRAPPER`, `RUSTC_WORKSPACE_WRAPPER`, or `build.rustc-wrapper` is already configured (for example `sccache` or another compiler wrapper), Vargo detects the existing wrapper instead of silently overwriting it. Unset the conflicting wrapper variable when you want Vargo to manage caching, or set `VARGO_DISABLE=1` to run with your existing wrapper unchanged.
+- **Custom project `rustflags`**: If your workspace defines `build.rustflags` or `target.<triple>.rustflags` in `.cargo/config.toml`, Vargo preserves your project flags instead of overriding them with `CARGO_ENCODED_RUSTFLAGS`.
+
+## Diagnosing cache store errors or fail-open fallbacks (`VARGO_VERBOSE=1`)
+
+Non-security cache I/O errors (such as a read-only home directory or full disk) fail open so your build still succeeds, and store failures are counted without aborting compilation. To inspect why an entry missed or failed to store, run with `VARGO_VERBOSE=1`:
+
+```bash
+VARGO_VERBOSE=1 vargo build
+```
+
 ## Bypassing Vargo immediately (`VARGO_DISABLE=1`)
 
 If you need to compare against vanilla Cargo or rule out Vargo while debugging a build issue, set `VARGO_DISABLE=1`:

@@ -49,16 +49,30 @@ flowchart LR
 
 ## Benchmarks
 
-### 1. Real-World Repository: `BurntSushi/ripgrep` 16.0.0 (62 Packages)
+### 1. Real-World Open-Source Repositories (4 Workspaces)
 
-Measured live with the stripped `vargo` v0.1.0 release binary on Linux (`x86_64`, `wild` 0.11 linker, `--offline`, verified working `rg` binary output after every run):
+Measured live with the stripped `vargo` v0.1.0 release binary on Linux (`x86_64`, 32 vCPU, 31,128 MiB RAM, `rustc 1.100.1`, `cargo 1.100.1`, `--offline`, verified working binary `--version` after every run; full JSON in [`bench/multi_repo_results.json`](bench/multi_repo_results.json)):
 
-| Build Scenario | Wall Time | Aggregate Peak RAM | `target/` Disk | Cache Hits |
-|---|---:|---:|---:|---:|
-| Vanilla `cargo build` (cold) | 3.93 s | 1,602 MiB | 436.9 MiB | — |
-| `vargo build` (cold, default) | **3.37 s (-14%)** | **1,215 MiB (-24%)** | **215.0 MiB (-51%)** | 0 / 39 |
-| `vargo build --fast-dev` (cold) | **3.38 s (-14%)** | **808 MiB (-50%)** | **188.0 MiB (-57%)** | 0 / 39 |
-| `vargo build` (warm clean, `rm -rf target`) | **0.32 s (12.3x faster)** | Verified `rg` | 215.0 MiB | **39 / 39 (100%)** |
+| Repository (Commit) | Packages | Vanilla Cold (Time / Peak RAM) | `vargo` Default Cold | `vargo --fast-dev` Cold | `vargo` Warm Clean (`rm -rf target`) | Cache Hits |
+|---|---:|---:|---:|---:|---:|---:|
+| `BurntSushi/ripgrep` (`496a9db8af`) | 62 | 3.67 s / 2,170 MiB | 3.53 s / **1,318 MiB (-39%)** | 4.05 s / **965 MiB (-56%)** | **0.28 s (13.4x)** | 39 / 39 |
+| `sharkdp/hyperfine` (`c516152498`) | 135 | 5.88 s / 2,944 MiB | 6.98 s / **1,438 MiB (-51%)** | 7.67 s / **922 MiB (-69%)** | **0.48 s (12.4x)** | 61 / 61 |
+| `ajeetdsouza/zoxide` (`155acd3c83`) | 101 | 3.37 s / 1,821 MiB | 3.58 s / **1,425 MiB (-22%)** | 4.77 s / **1,047 MiB (-43%)** | **0.37 s (9.1x)** | 52 / 52 |
+| `sharkdp/fd` (`5affead914`) * | 89 | 21.18 s / 2,603 MiB | 23.61 s / **1,576 MiB (-40%)** | 25.90 s / **1,659 MiB (-36%)** | 21.39 s (1.0x) * | 60 / 60 |
+
+> *Why `sharkdp/fd` stays at ~21 s warm:* `fd` depends on `tikv-jemalloc-sys`, which compiles C source code inside a `build.rs` script whenever `target/` is wiped. Vargo still hits **60 / 60 (100%)** of Rust crates from cache and reduces cold peak RAM by **40%** (2,603 MiB → 1,576 MiB), while C `build.rs` compilation remains uncached.
+
+### 2. Incremental 1-Line Edit Rebuild (`BurntSushi/ripgrep`)
+
+Editing one line in `crates/core/main.rs` on an already-warm `target/` directory highlights the tradeoff between non-incremental cross-worktree caching and Cargo's incremental compilation:
+
+| Edit-Rebuild Mode | Rebuild Time | Peak RAM | Notes |
+|---|---:|---:|---|
+| Vanilla `cargo build` (incremental) | **0.30 s** | 407 MiB | Baseline Cargo incremental compile |
+| `vargo build` (default, `CARGO_INCREMENTAL=0`) | 1.85 s | 443 MiB | Full crate recompile for portable CAS keys |
+| `vargo build --strict` (incremental preserved) | **0.34 s** | 434 MiB | **Recommended for tight single-crate edit loops** |
+
+### 3. Multi-Worktree Disk Dedup & `cargo bench` Highlights
 
 Additional measured highlights on `BurntSushi/ripgrep` (62 packages) and a 16-crate multi-layer benchmark workspace:
 
@@ -71,9 +85,10 @@ Additional measured highlights on `BurntSushi/ripgrep` (62 packages) and a 16-cr
 | 16-crate 3x simultaneous targets (disk) | 187.4 MB logical | **27.5 MB physical** | **85.4% disk saved** |
 | 16-crate RAM Guard (`VARGO_MAX_JOBS=2`) | 967 MB peak | **313 MB peak** | **67.6% less RAM** |
 
-Reproduce the full benchmark suites locally:
+Reproduce the benchmark suites locally (supports `--runs N` for median timing):
 
 ```bash
+python3 bench/bench_multi_repo.py --runs 3
 python3 bench/run_bench.py
 python3 bench/bench_real_repo.py
 ```
@@ -107,7 +122,7 @@ Vargo never modifies `Cargo.toml` or `Cargo.lock`. Choose the profile behavior p
 | **Release / Bench** | `vargo build --release` / `vargo bench` | Live RAM Guard only | Project release profile untouched | Auto fast linker + Hardlink CAS |
 | **Bypass** | `VARGO_DISABLE=1 vargo build` | Vanilla Cargo | Vanilla Cargo | Disabled (instant kill switch) |
 
-Pass `--no-fast-linker` to keep your default system linker, or `-j N` to override Cargo's concurrency explicitly.
+Pass `--no-fast-linker` to keep your default system linker, `-j N` to override Cargo's concurrency explicitly, or `+toolchain` (for example `vargo +nightly build`) to select a rustup toolchain. Vargo honors the `CARGO` environment variable and automatically preserves project `rustflags` configured in `.cargo/config.toml`.
 
 ---
 
@@ -180,7 +195,7 @@ vargo init
 - name: Build with Vargo (RAM-guarded + Hardlink CAS)
   env:
     VARGO_RAM_RESERVE_MB: "1536"
-    VARGO_PER_JOB_MB: "768"
+    VARGO_RAM_PER_JOB_MB: "768"
     VARGO_CAS_DIR: "${{ github.workspace }}/.vargo-cache"
   run: |
     vargo build --fast-dev
@@ -209,9 +224,11 @@ build:
 |---|---|---|
 | `VARGO_CAS_DIR` | `~/.cache/vargo` (`%LOCALAPPDATA%\vargo\cache` on Windows) | Shared hardlink artifact cache directory |
 | `VARGO_RAM_RESERVE_MB` | `2048` | Minimum free system RAM (MiB) kept reserved for the OS |
-| `VARGO_PER_JOB_MB` | `768` | Estimated memory budget (MiB) per concurrent compiler job |
+| `VARGO_RAM_PER_JOB_MB` | `768` | Estimated memory budget (MiB) per concurrent compiler job |
 | `VARGO_MAX_JOBS` | Host CPU count (clamped `1..=32`) | Upper ceiling on concurrent RAM Guard slots |
+| `VARGO_VERBOSE` | Unset | Set to `1` for detailed cache store/restore diagnostics and fail-open warnings |
 | `VARGO_DISABLE` | Unset | Set to `1` to bypass Vargo and invoke vanilla `cargo` directly |
+| `CARGO` | `cargo` on `PATH` | Custom Cargo binary path honored by Vargo |
 
 ---
 

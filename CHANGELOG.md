@@ -7,14 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [0.1.0] - 2027-01-01
 
 ### Added
-- Drop-in Cargo CLI commands: `vargo build`, `vargo check`, `vargo test`, `vargo run`, and `vargo bench`.
-- Local content-addressed artifact cache with zero-copy hardlink restore across branches and Git worktrees, with automatic copy fallback across filesystems.
-- Live compiler diagnostic streaming during cold builds to preserve Cargo pipelined compilation.
-- Sound cache keying that tracks compiler version, flags, external dependencies, workspace sources, `OUT_DIR` outputs, and compiler depfiles (`include_bytes!`, `include_str!`).
+- Drop-in Cargo CLI commands: `vargo [+toolchain] build`, `check`, `test`, `run`, and `bench`, honoring the `CARGO` environment variable and `--profile` selections.
+- Local content-addressed artifact cache with read-only (`0444`) zero-copy hardlink restore (atomic link-and-rename) across branches and Git worktrees, with automatic copy fallback across filesystems.
+- Live compiler diagnostic streaming during cold builds to preserve Cargo pipelined compilation, with bounded replay safeguards so oversized diagnostics are never truncated on cache hits.
+- Sound cache keying that tracks compiler version, flags, external dependencies, workspace sources, `OUT_DIR` outputs, compiler depfiles (`include_bytes!`, `include_str!`), and `cargo:rustc-env=` (`# env-dep:`) values, while passing native `-l` link targets through to `rustc`.
+- Automatic `.cargo/config.toml` `rustflags` preservation and existing `RUSTC_WRAPPER` conflict detection so workspace build configurations are never silently overridden.
+- Fail-open fallback to vanilla compilation on non-security cache I/O errors, paired with `VARGO_VERBOSE=1` diagnostics.
 - Live RAM Guard concurrency throttling across Linux, macOS, and Windows with deadlock-free slot 0 progress and tunable `VARGO_RAM_RESERVE_MB`, `VARGO_RAM_PER_JOB_MB`, and `VARGO_MAX_JOBS` controls.
-- Cold-build optimization defaults with `--fast-dev` (minimal debug symbols, tighter job cap) and `--strict` (preserves project profile flags unchanged).
+- Cold-build optimization defaults with `--fast-dev` (minimal debug symbols, tighter job cap) and `--strict` (preserves project profile flags and Cargo incremental compilation).
 - Automatic fast-linker detection (`wild`, `mold`, `ld.lld`, `ld.gold`) with `--no-fast-linker` opt-out and automatic fallback to the system linker.
-- Diff-aware workspace testing via `vargo test --changed`.
+- Diff-aware workspace testing via `vargo test --changed` (inserting `-p` arguments cleanly before `--`).
 - Inode-aware disk usage reporting (`vargo stats`), LRU budget garbage collection (`vargo gc --max-gb N`), and complete cache deletion (`vargo gc --all`).
 - Environment diagnostics (`vargo doctor`), configuration snippet generator (`vargo init`), and instant bypass kill switch (`VARGO_DISABLE=1`).
 - Complete user documentation covering installation, quickstart, RAM Guard tuning, worktree sharing, CLI reference, error codes (`E1001`–`E5999`), troubleshooting, and security.

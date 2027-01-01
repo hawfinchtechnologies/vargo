@@ -17,13 +17,16 @@ Vargo validates every artifact name and destination path before writing to disk:
 - Restore targets must resolve inside the compiler's `--out-dir`.
 - Symbolic links are rejected for cache directories, manifests, depfiles, and restore targets (`E3002` / `E5001`).
 
-## Private cache permissions
+## Private cache permissions and multi-user threat boundary
 
 On POSIX systems (Linux and macOS):
 
 - Cache directories and subdirectories are created with owner-only `0700` permissions.
 - Cache metadata, manifests, and slot lock files are created with owner-only `0600` permissions.
-- If an existing cache directory is group- or world-readable/writable, Vargo refuses to use it (`E5001`) to protect against cross-user cache poisoning on shared build hosts.
+- Cached artifact blobs are stored read-only (`0444`) and restored via atomic hardlink-and-rename so concurrent readers never observe partial files and in-place post-processing tools cannot silently mutate shared blobs.
+- If an existing cache directory is group- or world-readable/writable (`mode & 0o077 != 0`), Vargo refuses to use it (`E5001`) to protect against cross-user cache poisoning on shared build hosts.
+
+**Threat boundary**: The `0700` cache directory isolates your artifacts from other local users on multi-user machines. Processes running under your own OS user account share access to your home directory and workspace `target/`; Vargo verifies content digests before every restore and fails closed on any tamper or path-confinement violation, while failing open (falling back to vanilla compilation with a warning) on non-security I/O errors such as a read-only disk.
 
 ## Environment secret isolation
 

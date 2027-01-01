@@ -17,7 +17,22 @@ cd ../my-app-feature
 vargo build
 ```
 
-Shared third-party crates and matching workspace artifacts restore into the new worktree's `target/` directory as hardlinks pointing to the same underlying disk blocks.
+Shared third-party crates and matching workspace artifacts restore into the new worktree's `target/` directory as read-only (`0444`) hardlinks pointing to the same underlying disk blocks.
+
+### Read-only hardlinks and post-processing tools
+
+Because restored files in `target/` share inodes with cached blobs, Vargo marks cached blobs read-only (`0444` on POSIX). Running in-place binary modifiers such as `strip`, `patchelf`, or `objcopy` directly on a hardlinked artifact is blocked by the OS rather than silently mutating the shared cache. Copy the binary to a staging path (or unlink and rewrite it) before running in-place post-processing.
+
+### Embedded debug paths across worktrees
+
+To maximize cache hits across different Git worktree paths, Vargo normalizes workspace output paths when computing cache keys. As a result, panic locations and DWARF debug info embedded inside a restored artifact may still point to the absolute source path of the worktree that originally compiled it.
+
+If you want consistent relative source paths across all worktrees, add `--remap-path-prefix` in your workspace `.cargo/config.toml` (or `-Ztrim-paths` on nightly toolchains):
+
+```toml
+[build]
+rustflags = ["--remap-path-prefix", "/path/to/worktrees=/workspace"]
+```
 
 ### Keep cache and workspaces on the same filesystem
 

@@ -4,7 +4,7 @@
 from pathlib import Path
 import shutil
 
-ROOT = Path("/home/kirocrew/workplace/Test/OSS/compiler/fixture-ws")
+ROOT = Path(__file__).resolve().parent.parent / "fixture-ws"
 
 # 16 crates arranged in a 5-layer DAG with heavy generic monomorphization.
 CRATES = [

@@ -1,0 +1,178 @@
+{
+  "metadata": {
+    "os": "Linux",
+    "arch": "x86_64",
+    "cpu_count": 32,
+    "total_ram_mib": 31127.6,
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+    "repo_commit": "88bcc636c71f86b15ae2023bc8575b9b54037fb0",
+    "runs": 1
+  },
+  "repos": {
+    "BurntSushi/ripgrep": {
+      "packages": 62,
+      "commit": "496a9db8afade4e21334133af92fabff15f7cf4e",
+      "version": "ripgrep 16.0.0 (rev 496a9db8af)",
+      "vanilla": {
+        "cold_s": 3.669,
+        "peak_rss_mib": 2170.3,
+        "target_mib": 383.2
+      },
+      "vargo_default_cold": {
+        "cold_s": 3.534,
+        "peak_rss_mib": 1318.3,
+        "target_mib": 252.6,
+        "time_delta_pct": -3.7,
+        "rss_delta_pct": -39.3,
+        "disk_delta_pct": -34.1,
+        "linker": "config",
+        "crates_cached": 39
+      },
+      "vargo_fast_dev_cold": {
+        "cold_s": 4.05,
+        "peak_rss_mib": 964.9,
+        "target_mib": 252.6,
+        "time_delta_pct": 10.4,
+        "rss_delta_pct": -55.5,
+        "disk_delta_pct": -34.1
+      },
+      "vargo_warm_clean": {
+        "warm_s": 0.275,
+        "peak_rss_mib": 804.7,
+        "speedup_x": 13.4,
+        "hits": 39,
+        "misses": 0
+      }
+    },
+    "sharkdp/fd": {
+      "packages": 89,
+      "commit": "5affead914165b146cfc7d2e0a8a571906e6c892",
+      "version": "fd 10.5.2",
+      "vanilla": {
+        "cold_s": 21.183,
+        "peak_rss_mib": 2603.2,
+        "target_mib": 355.2
+      },
+      "vargo_default_cold": {
+        "cold_s": 23.607,
+        "peak_rss_mib": 1576.0,
+        "target_mib": 332.9,
+        "time_delta_pct": 11.4,
+        "rss_delta_pct": -39.5,
+        "disk_delta_pct": -6.3,
+        "linker": "config",
+        "crates_cached": 60
+      },
+      "vargo_fast_dev_cold": {
+        "cold_s": 25.895,
+        "peak_rss_mib": 1658.5,
+        "target_mib": 332.9,
+        "time_delta_pct": 22.2,
+        "rss_delta_pct": -36.3,
+        "disk_delta_pct": -6.3
+      },
+      "vargo_warm_clean": {
+        "warm_s": 21.387,
+        "peak_rss_mib": 1568.1,
+        "speedup_x": 1.0,
+        "hits": 60,
+        "misses": 0
+      }
+    },
+    "sharkdp/hyperfine": {
+      "packages": 135,
+      "commit": "c5161524980522320c7d3425e714cc0965a869a5",
+      "version": "hyperfine 2.0.0",
+      "vanilla": {
+        "cold_s": 5.876,
+        "peak_rss_mib": 2943.6,
+        "target_mib": 358.6
+      },
+      "vargo_default_cold": {
+        "cold_s": 6.979,
+        "peak_rss_mib": 1437.6,
+        "target_mib": 280.0,
+        "time_delta_pct": 18.8,
+        "rss_delta_pct": -51.2,
+        "disk_delta_pct": -21.9,
+        "linker": "wild",
+        "crates_cached": 61
+      },
+      "vargo_fast_dev_cold": {
+        "cold_s": 7.674,
+        "peak_rss_mib": 921.9,
+        "target_mib": 259.4,
+        "time_delta_pct": 30.6,
+        "rss_delta_pct": -68.7,
+        "disk_delta_pct": -27.7
+      },
+      "vargo_warm_clean": {
+        "warm_s": 0.475,
+        "peak_rss_mib": 868.1,
+        "speedup_x": 12.4,
+        "hits": 61,
+        "misses": 0
+      }
+    },
+    "ajeetdsouza/zoxide": {
+      "packages": 101,
+      "commit": "155acd3c836306a662b02983e4b77bcfe3a5e9dd",
+      "version": "zoxide 0.11.0",
+      "vanilla": {
+        "cold_s": 3.374,
+        "peak_rss_mib": 1821.0,
+        "target_mib": 271.9
+      },
+      "vargo_default_cold": {
+        "cold_s": 3.575,
+        "peak_rss_mib": 1424.9,
+        "target_mib": 241.6,
+        "time_delta_pct": 6.0,
+        "rss_delta_pct": -21.8,
+        "disk_delta_pct": -11.1,
+        "linker": "config",
+        "crates_cached": 52
+      },
+      "vargo_fast_dev_cold": {
+        "cold_s": 4.766,
+        "peak_rss_mib": 1047.2,
+        "target_mib": 241.6,
+        "time_delta_pct": 41.2,
+        "rss_delta_pct": -42.5,
+        "disk_delta_pct": -11.1
+      },
+      "vargo_warm_clean": {
+        "warm_s": 0.372,
+        "peak_rss_mib": 570.0,
+        "speedup_x": 9.1,
+        "hits": 52,
+        "misses": 0
+      }
+    }
+  },
+  "incremental_1line_edit": {
+    "repo": "BurntSushi/ripgrep",
+    "commit": "496a9db8afade4e21334133af92fabff15f7cf4e",
+    "edited_file": "crates/core/main.rs",
+    "runs": 1,
+    "vanilla_incremental": {
+      "edit_rebuild_s": 0.296,
+      "peak_rss_mib": 407.2,
+      "hits": 0,
+      "misses": 0
+    },
+    "vargo_default": {
+      "edit_rebuild_s": 1.853,
+      "peak_rss_mib": 442.9,
+      "hits": 0,
+      "misses": 1
+    },
+    "vargo_strict": {
+      "edit_rebuild_s": 0.344,
+      "peak_rss_mib": 434.4,
+      "hits": 0,
+      "misses": 1
+    }
+  }
+}

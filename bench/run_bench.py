@@ -15,6 +15,7 @@ from pathlib import Path
 
 from bench_cargo_bench import bench_cargo_bench
 from bench_util import (
+    bench_scratch_dir,
     build_env,
     count_loc,
     dir_disk_usage,
@@ -24,7 +25,7 @@ from bench_util import (
     verify_fixture_bin,
 )
 
-ROOT = Path("/home/kirocrew/workplace/Test/OSS/compiler")
+ROOT = Path(__file__).resolve().parent.parent
 RUST_POC = ROOT / "rust-poc"
 BLOOD_POC = ROOT / "blood-poc"
 FIXTURE = ROOT / "fixture-ws"
@@ -60,7 +61,7 @@ def bench_tool_builds(env: dict[str, str]) -> dict:
     )
 
     blood_db = Path(
-        tempfile.mkdtemp(prefix="blood_clean_db_", dir=env.get("KIROCREW_SCRATCH", None))
+        tempfile.mkdtemp(prefix="blood_clean_db_", dir=str(bench_scratch_dir(env)))
     )
     (BLOOD_POC / "target").mkdir(exist_ok=True)
     if RFB_BLOOD.exists():
@@ -307,7 +308,7 @@ def main() -> None:
     if not FIXTURE.exists():
         subprocess.run([sys.executable, str(ROOT / "bench" / "gen_fixture.py")], check=True)
 
-    scratch_base = Path(env.get("KIROCREW_SCRATCH", tempfile.gettempdir()))
+    scratch_base = bench_scratch_dir(env)
     scratch_root = Path(tempfile.mkdtemp(prefix="rfb_bench_", dir=str(scratch_base)))
     try:
         report = {

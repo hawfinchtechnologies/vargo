@@ -11,9 +11,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from bench_util import build_env, dir_disk_usage, parse_rfb_summary, run_measured
+from bench_util import bench_scratch_dir, build_env, dir_disk_usage, parse_rfb_summary, run_measured
 
-ROOT = Path("/home/kirocrew/workplace/Test/OSS/compiler")
+ROOT = Path(__file__).resolve().parent.parent
 RFB_RS = ROOT / "rust-poc" / "target" / "release" / "rfb-rs"
 RFB_BLOOD = ROOT / "blood-poc" / "target" / "rfb-blood"
 OUT_JSON = ROOT / "bench" / "real_repo_results.json"
@@ -31,7 +31,7 @@ def verify_rg(repo: Path, profile: str) -> str:
 
 
 def ensure_ripgrep(env: dict[str, str]) -> Path:
-    scratch = Path(env.get("KIROCREW_SCRATCH", tempfile.gettempdir()))
+    scratch = bench_scratch_dir(env)
     repo = scratch / "ripgrep"
     if not (repo / "Cargo.toml").exists():
         subprocess.run(
@@ -155,7 +155,7 @@ def run_dedup_and_ram(repo: Path, env: dict[str, str], scratch: Path) -> dict:
 def main() -> None:
     env = build_env()
     repo = ensure_ripgrep(env)
-    scratch = Path(tempfile.mkdtemp(prefix="rfb_rg_", dir=env.get("KIROCREW_SCRATCH", None)))
+    scratch = Path(tempfile.mkdtemp(prefix="rfb_rg_", dir=str(bench_scratch_dir(env))))
     try:
         report = {
             "repo": "BurntSushi/ripgrep",

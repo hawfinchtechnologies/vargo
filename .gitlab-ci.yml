@@ -79,7 +79,7 @@ lint:rust:
   script:
     - rustup component add rustfmt clippy
     - cargo fmt --check
-    - cargo clippy --all-targets -- -D warnings
+    - cargo clippy --locked --all-targets -- -D warnings
 
 test:linux:
   stage: test
@@ -90,7 +90,7 @@ test:linux:
   extends: .linux_rust_cache
   allow_failure: false
   script:
-    - cargo test --all-targets -- --test-threads=2
+    - cargo test --locked --all-targets -- --test-threads=2
 
 test:windows:
   stage: test
@@ -99,7 +99,7 @@ test:windows:
     - windows
   allow_failure: false
   script:
-    - cargo test --all-targets -- --test-threads=2
+    - cargo test --locked --all-targets -- --test-threads=2
 
 build:linux:
   stage: build
@@ -141,7 +141,7 @@ pentest:fuzz_smoke:
   allow_failure: false
   script:
     - cargo check --manifest-path fuzz/Cargo.toml --bins
-    - cargo test --test cas_unit fuzz_corpus_seeds_parse_without_panicking
+    - cargo test --locked --test cas_unit fuzz_corpus_seeds_parse_without_panicking
 
 docs:mkdocs:
   stage: docs

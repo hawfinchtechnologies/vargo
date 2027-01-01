@@ -68,8 +68,9 @@ Vargo offers three modes for debug commands (`build`, `check`, `test`, `run`):
 | **Fast-dev** | `--fast-dev` | `0` (disabled) | `min(4, ram_slots)` | Off (`0`) | Tight RAM laptops, CI checks, or fastest possible cold dev builds (~60% lower RAM) |
 | **Strict** | `--strict` | Project default | Project default | Project default | Release qualification or full DWARF debugging where project flags must stay untouched |
 
-### Release and benchmark builds
+### Release, custom profiles, and `.cargo/config.toml` preservation
 
-When `--release` / `-r` or `vargo bench` is used, Vargo preserves your workspace optimization and debug settings while still applying the artifact cache, RAM Guard, allocator tuning (`MALLOC_ARENA_MAX=2`), and fast linker.
-
-If you explicitly pass `-j N` or `--jobs N` to Cargo, Vargo respects your job count instead of overriding `CARGO_BUILD_JOBS`.
+- **Release and custom profiles**: When `--release`, `-r`, `vargo bench`, or `--profile <name>` (any non-dev profile) is passed, Vargo preserves your workspace optimization and debug settings while still applying the artifact cache, RAM Guard, allocator tuning (`MALLOC_ARENA_MAX=2`), and fast linker.
+- **Project `rustflags` preservation**: If your workspace or Cargo configuration defines `build.rustflags` or `target.<triple>.rustflags` in `.cargo/config.toml`, Vargo detects those entries and avoids setting `CARGO_ENCODED_RUSTFLAGS` so your project flags (such as `-C target-cpu=native`, custom `--cfg` flags, or linker arguments) are never silently discarded.
+- **Tight single-crate edit loops**: Default and `--fast-dev` modes set `CARGO_INCREMENTAL=0` to maximize cross-worktree cache hits and lower cold-build RAM. When iterating rapidly on a single large binary crate where Cargo's incremental compilation is faster, pass `--strict` to keep Cargo incremental compilation enabled alongside Vargo's cache and RAM Guard.
+- **Explicit job counts**: If you explicitly pass `-j N` or `--jobs N` to Cargo, Vargo respects your job count instead of overriding `CARGO_BUILD_JOBS`.
