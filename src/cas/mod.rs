@@ -95,11 +95,9 @@ pub fn read_envkeys_index(path: &Path) -> Option<EnvKeysIndex> {
             && !trimmed.starts_with('#')
             && !trimmed.contains('\0')
             && !trimmed.contains('=')
+            && set.len() < MAX_ENVKEYS_COUNT
         {
             set.insert(trimmed.to_string());
-            if set.len() >= MAX_ENVKEYS_COUNT {
-                break;
-            }
         }
     }
     Some(EnvKeysIndex {

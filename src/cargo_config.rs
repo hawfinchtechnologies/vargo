@@ -215,8 +215,8 @@ pub fn build_tuning_plan(
         (
             "release".to_string(),
             "profile".to_string(),
-            true,
-            "off".to_string(),
+            !opts.strict,
+            if opts.strict { "on" } else { "off" }.to_string(),
         )
     } else if opts.strict {
         (

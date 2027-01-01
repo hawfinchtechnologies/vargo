@@ -93,15 +93,15 @@ pub fn run_wrapper(rustc: &str, args: &[String]) -> i32 {
         return exec_passthrough(rustc, args);
     }
 
-    // Preserve Cargo incremental compilation for active primary workspace crates so 1-line
-    // edit-rebuild loops stay at full vanilla speed under RAM Guard; strip incremental flags
-    // on non-primary dependency crates so ~95-98% of the workspace hits Hardlink CAS cleanly.
+    // Preserve `-C incremental` for primary crates (and all crates under `--strict`);
+    // strip it on non-primary crates in default mode so dependencies hit Hardlink CAS.
     let is_primary = std::env::var("CARGO_PRIMARY_PACKAGE").is_ok();
-    if is_primary && has_incremental_arg(args) {
+    let strict_mode = std::env::var("VARGO_STRICT").ok().as_deref() == Some("1");
+    if has_incremental_arg(args) && (is_primary || strict_mode) {
         let _guard = acquire_slot(&cas_dir, RamConfig::from_env());
         return exec_passthrough(rustc, args);
     }
-    let effective_args = if !is_primary && has_incremental_arg(args) {
+    let effective_args = if has_incremental_arg(args) {
         strip_incremental_args(args)
     } else {
         args.to_vec()
@@ -202,13 +202,13 @@ pub fn run_wrapper(rustc: &str, args: &[String]) -> i32 {
     code
 }
 
-/// Spawns `rustc` via direct `argv` execution (zero shell) and streams `stdout`/`stderr`
-/// live in 8 KiB chunks while teeing into bounded buffers (`<= 4 MB`).
-/// Removes `VARGO_WRAPPER_MODE` from child env so grandchildren invoking `vargo` are not misrouted (`L2`).
+/// Spawns `rustc` via direct `argv` (zero shell), streaming `stdout`/`stderr` live in 8 KiB chunks
+/// into bounded buffers (`<= 4 MB`), and strips internal `VARGO_*` wrapper vars from child env (`L2`).
 fn run_streaming(rustc: &str, args: &[String]) -> io::Result<(i32, Vec<u8>, Vec<u8>, bool)> {
     let mut child = Command::new(rustc)
         .args(args)
         .env_remove("VARGO_WRAPPER_MODE")
+        .env_remove("VARGO_STRICT")
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -279,6 +279,7 @@ fn exec_passthrough(rustc: &str, args: &[String]) -> i32 {
     match Command::new(rustc)
         .args(args)
         .env_remove("VARGO_WRAPPER_MODE")
+        .env_remove("VARGO_STRICT")
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())

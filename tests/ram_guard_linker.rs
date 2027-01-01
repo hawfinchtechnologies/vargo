@@ -174,6 +174,15 @@ fn cold_build_tuning_modes() {
     assert_eq!(p_rel.inc_label, "off");
     assert!(!p_rel.rustflags.iter().any(|f| f.contains("debuginfo=")));
 
+    let rel_strict_opts = CargoOpts {
+        strict: true,
+        cargo_args: vec!["--release".to_string()],
+        ..CargoOpts::default()
+    };
+    let p_rel_strict = build_tuning_plan("build", &rel_strict_opts, 12, "wild".into(), vec![]);
+    assert!(!p_rel_strict.incremental_off);
+    assert_eq!(p_rel_strict.inc_label, "on");
+
     // Verify incremental arg helpers used by primary-crate preservation.
     let inc_args = vec![
         "--crate-name".into(),

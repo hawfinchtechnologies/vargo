@@ -21,69 +21,67 @@ fn create_cfg_flag_crate(ws: &Path) {
     .unwrap();
 }
 
+fn assert_flagdemo_active(ws: &Path, out: &std::process::Output) {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let run = Command::new(ws.join("target/debug/flagdemo"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "CUSTOM_FLAG_ACTIVE"
+    );
+}
+
+fn run_vargo_clean_rf(
+    ws: &Path,
+    args: &[&str],
+    env_kv: Option<(&str, &str)>,
+) -> std::process::Output {
+    let mut cmd = Command::new(vargo_bin());
+    cmd.args(args)
+        .current_dir(ws)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("CARGO_BUILD_RUSTFLAGS");
+    if let Some((k, v)) = env_kv {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("vargo invocation")
+}
+
 #[test]
 fn n1_e2e_preserves_env_cli_dotted_and_inline_rustflags() {
     let tmp = EphemeralDir::new("n1_e2e");
 
-    // 1. CARGO_BUILD_RUSTFLAGS
-    let ws1 = tmp.path().join("ws_env");
-    let cas1 = tmp.path().join("cas1");
+    let (ws1, cas1) = (tmp.path().join("ws_env"), tmp.path().join("cas1"));
     create_cfg_flag_crate(&ws1);
-    let out1 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas1.to_str().unwrap()])
-        .current_dir(&ws1)
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env("CARGO_BUILD_RUSTFLAGS", "--cfg custom_flag")
-        .output()
-        .expect("vargo build with CARGO_BUILD_RUSTFLAGS");
-    assert!(
-        out1.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out1.stderr)
+    let out1 = run_vargo_clean_rf(
+        &ws1,
+        &["build", "--cas", cas1.to_str().unwrap()],
+        Some(("CARGO_BUILD_RUSTFLAGS", "--cfg custom_flag")),
     );
-    let r1 = Command::new(ws1.join("target/debug/flagdemo"))
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&r1.stdout).trim(),
-        "CUSTOM_FLAG_ACTIVE"
-    );
+    assert_flagdemo_active(&ws1, &out1);
 
-    // 2. --config build.rustflags=[...]
-    let ws2 = tmp.path().join("ws_cli");
-    let cas2 = tmp.path().join("cas2");
+    let (ws2, cas2) = (tmp.path().join("ws_cli"), tmp.path().join("cas2"));
     create_cfg_flag_crate(&ws2);
-    let out2 = Command::new(vargo_bin())
-        .args([
+    let out2 = run_vargo_clean_rf(
+        &ws2,
+        &[
             "build",
             "--cas",
             cas2.to_str().unwrap(),
             "--config",
             "build.rustflags=[\"--cfg\", \"custom_flag\"]",
-        ])
-        .current_dir(&ws2)
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("CARGO_BUILD_RUSTFLAGS")
-        .output()
-        .expect("vargo build with --config build.rustflags");
-    assert!(
-        out2.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out2.stderr)
+        ],
+        None,
     );
-    let r2 = Command::new(ws2.join("target/debug/flagdemo"))
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&r2.stdout).trim(),
-        "CUSTOM_FLAG_ACTIVE"
-    );
+    assert_flagdemo_active(&ws2, &out2);
 
-    // 3. Inline TOML `build = { rustflags = [...] }`
-    let ws3 = tmp.path().join("ws_inline");
-    let cas3 = tmp.path().join("cas3");
+    let (ws3, cas3) = (tmp.path().join("ws_inline"), tmp.path().join("cas3"));
     create_cfg_flag_crate(&ws3);
     fs::create_dir_all(ws3.join(".cargo")).unwrap();
     fs::write(
@@ -91,35 +89,34 @@ fn n1_e2e_preserves_env_cli_dotted_and_inline_rustflags() {
         "build = { rustflags = [\"--cfg\", \"custom_flag\"] }\n",
     )
     .unwrap();
-    let out3 = Command::new(vargo_bin())
-        .args(["build", "--cas", cas3.to_str().unwrap()])
-        .current_dir(&ws3)
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("CARGO_BUILD_RUSTFLAGS")
+    let out3 = run_vargo_clean_rf(&ws3, &["build", "--cas", cas3.to_str().unwrap()], None);
+    assert_flagdemo_active(&ws3, &out3);
+}
+
+fn build_toggle(ws: &Path, cas: &Path, stamp: &str, wipe_target: bool) -> String {
+    fs::write(ws.join("stamp.txt"), stamp).unwrap();
+    if wipe_target {
+        fs::remove_dir_all(ws.join("target")).unwrap();
+    }
+    let out = Command::new(vargo_bin())
+        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
+        .current_dir(ws)
         .output()
-        .expect("vargo build with inline build.rustflags");
-    assert!(
-        out3.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out3.stderr)
-    );
-    let r3 = Command::new(ws3.join("target/debug/flagdemo"))
+        .expect("vargo toggle build");
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(out.status.success(), "{stderr}");
+    let run = Command::new(ws.join("target/debug/toggledemo"))
         .output()
         .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&r3.stdout).trim(),
-        "CUSTOM_FLAG_ACTIVE"
-    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), stamp);
+    stderr
 }
 
 #[test]
 fn n3_toggling_rustc_env_keeps_both_variants_without_churn() {
     let tmp = EphemeralDir::new("n3_toggle");
-    let ws = tmp.path().join("ws");
-    let cas = tmp.path().join("cas");
+    let (ws, cas) = (tmp.path().join("ws"), tmp.path().join("cas"));
     fs::create_dir_all(ws.join("src")).unwrap();
-
     fs::write(
         ws.join("Cargo.toml"),
         "[package]\nname = \"toggledemo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
@@ -132,69 +129,18 @@ fn n3_toggling_rustc_env_keeps_both_variants_without_churn() {
     .unwrap();
     fs::write(
         ws.join("src/main.rs"),
-        "fn main() {\n    println!(\"{}\", env!(\"VARGO_TOGGLE_STAMP\"));\n}\n",
+        "fn main() { println!(\"{}\", env!(\"VARGO_TOGGLE_STAMP\")); }\n",
     )
     .unwrap();
 
-    // Build 1: v1 -> miss, stores variant v1.
-    fs::write(ws.join("stamp.txt"), "v1").unwrap();
-    let b1 = Command::new(vargo_bin())
-        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
-        .current_dir(&ws)
-        .output()
-        .expect("build 1 (v1)");
-    assert!(
-        b1.status.success(),
-        "{}",
-        String::from_utf8_lossy(&b1.stderr)
-    );
-    let r1 = Command::new(ws.join("target/debug/toggledemo"))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&r1.stdout).trim(), "v1");
-
-    // Build 2: v2 -> clean miss (does NOT purge v1), stores variant v2.
-    fs::write(ws.join("stamp.txt"), "v2").unwrap();
-    fs::remove_dir_all(ws.join("target")).unwrap();
-    let b2 = Command::new(vargo_bin())
-        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
-        .current_dir(&ws)
-        .output()
-        .expect("build 2 (v2)");
-    assert!(
-        b2.status.success(),
-        "{}",
-        String::from_utf8_lossy(&b2.stderr)
-    );
-    let err2 = String::from_utf8_lossy(&b2.stderr);
+    build_toggle(&ws, &cas, "v1", false);
+    let err2 = build_toggle(&ws, &cas, "v2", true);
     assert!(
         err2.contains("hits=0 misses=1"),
         "expected miss for v2: {err2}"
     );
-    let r2 = Command::new(ws.join("target/debug/toggledemo"))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&r2.stdout).trim(), "v2");
-
-    // Build 3: back to v1 -> MUST HIT cache with zero churn!
-    fs::write(ws.join("stamp.txt"), "v1").unwrap();
-    fs::remove_dir_all(ws.join("target")).unwrap();
-    let b3 = Command::new(vargo_bin())
-        .args(["build", "--fast-dev", "--cas", cas.to_str().unwrap()])
-        .current_dir(&ws)
-        .output()
-        .expect("build 3 (v1 hit)");
-    assert!(
-        b3.status.success(),
-        "{}",
-        String::from_utf8_lossy(&b3.stderr)
-    );
-    let err3 = String::from_utf8_lossy(&b3.stderr);
+    let err3 = build_toggle(&ws, &cas, "v1", true);
     assert!(err3.contains("hits=1 misses=0"), "v1 MUST hit (N3): {err3}");
-    let r3 = Command::new(ws.join("target/debug/toggledemo"))
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&r3.stdout).trim(), "v1");
 }
 
 #[test]
@@ -212,38 +158,32 @@ fn n5_e2e_manifest_path_respects_target_repo_cargo_config() {
     )
     .unwrap();
 
-    let out = Command::new(vargo_bin())
-        .args([
+    let out = run_vargo_clean_rf(
+        &unrelated_cwd,
+        &[
             "build",
             "--cas",
             cas.to_str().unwrap(),
             "--manifest-path",
             repo.join("Cargo.toml").to_str().unwrap(),
-        ])
-        .current_dir(&unrelated_cwd)
-        .env_remove("RUSTFLAGS")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("CARGO_BUILD_RUSTFLAGS")
-        .output()
-        .expect("vargo build --manifest-path from unrelated cwd");
+        ],
+        None,
+    );
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("preserving project rustflags"),
-        "expected .cargo/config.toml in --manifest-path dir to be detected: {stderr}"
-    );
+    assert!(stderr.contains("preserving project rustflags"), "{stderr}");
     assert!(
         stderr.contains("other_repo/.cargo/config.toml")
             || stderr.contains("other_repo\\.cargo\\config.toml"),
-        "expected notice to reference target repo config path: {stderr}"
+        "{stderr}"
     );
     assert!(
         stderr.contains("debug=config") && stderr.contains("linker=config"),
-        "expected vargo to skip rustflags tuning when target repo defines rustflags: {stderr}"
+        "{stderr}"
     );
     assert!(repo.join("target/debug/flagdemo").is_file());
 }
@@ -337,12 +277,56 @@ fn r2_gc_lru_sweeps_orphan_envkeys_files() {
 
     let rep = gc_lru(&cas, 0).expect("gc_lru to 0 bytes");
     assert_eq!(rep.entries_removed, 1);
-    assert!(!cas
-        .join("entries")
-        .join(format!("{base_evicted}.envkeys"))
-        .exists());
-    assert!(!cas
-        .join("entries")
-        .join(format!("{base_orphan}.envkeys"))
-        .exists());
+    let entries = cas.join("entries");
+    assert!(!entries.join(format!("{base_evicted}.envkeys")).exists());
+    assert!(!entries.join(format!("{base_orphan}.envkeys")).exists());
+}
+
+#[test]
+fn p1_strict_mode_preserves_incremental_for_non_primary_workspace_crates() {
+    let tmp = EphemeralDir::new("p1_strict_inc");
+    let (ws, cas) = (tmp.path().join("ws"), tmp.path().join("cas"));
+    fs::create_dir_all(ws.join("dep_lib/src")).unwrap();
+    fs::create_dir_all(ws.join("app/src")).unwrap();
+    for (rel, body) in [
+        ("Cargo.toml", "[workspace]\nmembers = [\"app\", \"dep_lib\"]\nresolver = \"2\"\n"),
+        ("dep_lib/Cargo.toml", "[package]\nname = \"dep_lib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+        ("dep_lib/src/lib.rs", "pub fn answer() -> u32 { 42 }\n"),
+        ("app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\ndep_lib = { path = \"../dep_lib\" }\n"),
+        ("app/src/main.rs", "fn main() { println!(\"{}\", dep_lib::answer()); }\n"),
+    ] {
+        fs::write(ws.join(rel), body).unwrap();
+    }
+
+    let out = Command::new(vargo_bin())
+        .args([
+            "build",
+            "--strict",
+            "-p",
+            "app",
+            "--cas",
+            cas.to_str().unwrap(),
+        ])
+        .current_dir(&ws)
+        .env_remove("CARGO_INCREMENTAL")
+        .output()
+        .expect("vargo build --strict -p app");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let names: Vec<String> = fs::read_dir(ws.join("target/debug/incremental"))
+        .expect("target/debug/incremental must exist")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        names.iter().any(|n| n.starts_with("app-")),
+        "missing app inc: {names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n.starts_with("dep_lib-")),
+        "missing dep_lib inc: {names:?}"
+    );
 }

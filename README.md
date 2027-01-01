@@ -52,29 +52,31 @@ flowchart LR
 
 ## Benchmarks
 
-### 1. Real-World Open-Source Repositories (4 Workspaces)
+### 1. Real-World Open-Source Repositories (4 Workspaces, 3-Run Median)
 
-Measured live with the stripped `vargo` v0.1.0 release binary on Linux (`x86_64`, 32 vCPU, 31,128 MiB RAM, `rustc 1.100.1`, `cargo 1.100.1`, `--offline`, verified working binary `--version` after every run; full JSON in [`bench/multi_repo_results.json`](bench/multi_repo_results.json)):
+Measured live with the stripped `vargo` v0.1.0 release binary on Linux (`x86_64`, 32 vCPU, 31,128 MiB RAM, `rustc 1.100.1`, `cargo 1.100.1`, `--offline`, **3-run median**, verified working binary `--version` after every run; full JSON in [`bench/multi_repo_results.json`](bench/multi_repo_results.json)):
 
-| Repository (Commit) | Packages | Vanilla Cold (Time / Peak RAM) | `vargo` Default Cold | `vargo --fast-dev` Cold | `vargo` Warm Clean (`rm -rf target`) | Cache Hits |
+| Repository (Commit) | Packages | Vanilla Cold (Time / Peak RAM) | `vargo` Default Cold | `vargo --fast-dev` Cold | `vargo` Default Warm Clean (`rm -rf target`) | Dep Cache Hits |
 |---|---:|---:|---:|---:|---:|---:|
-| `BurntSushi/ripgrep` (`496a9db8af`) | 62 | 3.67 s / 2,170 MiB | 3.53 s / **1,318 MiB (-39%)** | 4.05 s / **965 MiB (-56%)** | **0.28 s (13.4x)** | 39 / 39 |
-| `sharkdp/hyperfine` (`c516152498`) | 135 | 5.88 s / 2,944 MiB | 6.98 s / **1,438 MiB (-51%)** | 7.67 s / **922 MiB (-69%)** | **0.48 s (12.4x)** | 61 / 61 |
-| `ajeetdsouza/zoxide` (`155acd3c83`) | 101 | 3.37 s / 1,821 MiB | 3.58 s / **1,425 MiB (-22%)** | 4.77 s / **1,047 MiB (-43%)** | **0.37 s (9.1x)** | 52 / 52 |
-| `sharkdp/fd` (`5affead914`) * | 89 | 21.18 s / 2,603 MiB | 23.61 s / **1,576 MiB (-40%)** | 25.90 s / **1,659 MiB (-36%)** | 21.39 s (1.0x) * | 60 / 60 |
+| `BurntSushi/ripgrep` (`496a9db8af`) | 62 | 3.80 s / 1,967 MiB | 3.70 s / **1,309 MiB (-33%)** | 3.93 s / **938 MiB (-52%)** | **1.39 s (2.7x)** | 38 / 38 |
+| `sharkdp/hyperfine` (`c516152498`) | 135 | 5.81 s / 3,028 MiB | 6.72 s / **1,363 MiB (-55%)** | 7.51 s / **902 MiB (-70%)** | **1.21 s (4.8x)** | 60 / 60 |
+| `ajeetdsouza/zoxide` (`155acd3c83`) | 101 | 3.50 s / 1,863 MiB | 3.74 s / **1,409 MiB (-24%)** | 5.00 s / **1,045 MiB (-44%)** | **1.09 s (3.2x)** | 51 / 51 |
+| `sharkdp/fd` (`5affead914`) * | 89 | 21.87 s / 2,646 MiB | 23.61 s / **1,574 MiB (-41%)** | 24.53 s / **1,655 MiB (-38%)** | 22.40 s (1.0x) * | 59 / 59 |
 
-> *Why `sharkdp/fd` stays at ~21 s warm:* `fd` depends on `tikv-jemalloc-sys`, which compiles C source code inside a `build.rs` script whenever `target/` is wiped. Vargo still hits **60 / 60 (100%)** of Rust crates from cache and reduces cold peak RAM by **40%** (2,603 MiB → 1,576 MiB), while C `build.rs` compilation remains uncached.
+> **Default mode (`inc=primary`) vs. full-workspace caching:** In default mode, primary workspace crates (including every member of a virtual workspace when building the full workspace) stay incremental and uncached for ~0.3 s edit loops, while 100% of third-party dependencies hit the Hardlink CAS. For fresh Git worktrees or CI runs where you want 100% of workspace + dependency crates cached (sub-second warm cleans such as `0.23 s` on `ripgrep --release`), use `vargo build --fast-dev`, `vargo build --release`, or `CARGO_INCREMENTAL=0 vargo build`.
+>
+> *Why `sharkdp/fd` stays at ~22 s warm:* `fd` depends on `tikv-jemalloc-sys`, which compiles C source code inside a `build.rs` script whenever `target/` is wiped. Vargo still hits **59 / 59 (100%)** of cached Rust dependency crates and reduces cold peak RAM by **41%** (2,646 MiB → 1,574 MiB), while C `build.rs` compilation remains uncached.
 
-### 2. Incremental 1-Line Edit Rebuild (`BurntSushi/ripgrep`)
+### 2. Incremental 1-Line Edit Rebuild (`BurntSushi/ripgrep`, 3-Run Median)
 
-Editing one line in `crates/core/main.rs` on an already-warm `target/` directory (3-run median):
+Editing one line in `crates/core/main.rs` on an already-warm `target/` directory (**3-run median**):
 
 | Edit-Rebuild Mode | Rebuild Time | Peak RAM | Notes |
 |---|---:|---:|---|
-| Vanilla `cargo build` (incremental) | **0.27 s** | 424 MiB | Baseline Cargo incremental compile |
-| `vargo build` (default, `inc=primary`) | **0.32 s** | **417 MiB** | Primary crate stays incremental; deps hit Hardlink CAS |
-| `vargo build --strict` (`inc=on`) | **0.33 s** | 419 MiB | Project flags and incremental preserved verbatim |
-| `vargo build --fast-dev` (`inc=off`) | 0.89 s | 483 MiB | 100% CAS-cached (primary + deps) for CI / clean worktrees |
+| Vanilla `cargo build` (incremental) | **0.30 s** | 399 MiB | Baseline Cargo incremental compile |
+| `vargo build` (default, `inc=primary`) | **0.32 s** | **369 MiB** | Primary crates stay incremental; third-party deps hit Hardlink CAS |
+| `vargo build --strict` (`inc=on`) | **0.34 s** | 425 MiB | Project flags and `-C incremental` preserved verbatim across all workspace crates |
+| `vargo build --fast-dev` (`inc=off`) | 1.03 s | 450 MiB | 100% CAS-cached (workspace + deps) for CI / fresh worktrees |
 
 ### 3. Multi-Worktree Disk Dedup & `cargo bench` Highlights
 
@@ -125,10 +127,10 @@ Vargo never modifies `Cargo.toml` or `Cargo.lock`. Choose the profile behavior p
 
 | Mode | Command | Concurrency | Debug Info & Incremental | Linker & Cache |
 |---|---|---|---|---|
-| **Default** | `vargo build` | Smart cap (`min(6, RAM slots)`) | `line-tables-only`, primary incremental (`inc=primary`) | Auto fast linker + Hardlink CAS (deps) |
-| **Fast Dev** | `vargo build --fast-dev` | Tight cap (`min(4, RAM slots)`) | `debuginfo=0`, `inc=off` (lowest RAM & disk) | Auto fast linker + 100% Hardlink CAS |
-| **Strict** | `vargo build --strict` | Live RAM Guard only | Project default untouched (`inc=on`) | Auto fast linker + Hardlink CAS |
-| **Release / Bench** | `vargo build --release` / `vargo bench` | Live RAM Guard only | Project release profile untouched (`inc=off`) | Auto fast linker + Hardlink CAS |
+| **Default** | `vargo build` | Smart cap (`min(6, RAM slots)`) | `line-tables-only`, primary crates incremental (`inc=primary`) | Auto fast linker + Hardlink CAS (third-party deps) |
+| **Fast Dev** | `vargo build --fast-dev` | Tight cap (`min(4, RAM slots)`) | `debuginfo=0`, `inc=off` (lowest RAM & disk) | Auto fast linker + 100% Hardlink CAS (workspace + deps) |
+| **Strict** | `vargo build --strict` | Live RAM Guard only | Project default & `-C incremental` verbatim across all crates (`inc=on`) | Auto fast linker + Hardlink CAS (when incremental off) |
+| **Release / Bench** | `vargo build --release` / `vargo bench` | Live RAM Guard only | Project release profile untouched (`inc=off`; `--strict` preserves explicit release incremental) | Auto fast linker + 100% Hardlink CAS |
 | **Bypass** | `VARGO_DISABLE=1 vargo build` | Vanilla Cargo | Vanilla Cargo | Disabled (instant kill switch) |
 
 Pass `--no-fast-linker` to keep your default system linker, `-j N` to override Cargo's concurrency explicitly, or `+toolchain` (for example `vargo +nightly build`) to select a rustup toolchain. Vargo honors the `CARGO` environment variable and automatically preserves project `rustflags` configured in `.cargo/config.toml`.

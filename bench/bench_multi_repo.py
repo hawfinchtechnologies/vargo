@@ -199,6 +199,7 @@ def bench_incremental_edit(
     orig_text = src_file.read_text(encoding="utf-8")
     target = repo / "target"
     cas_def = scratch / "cas_inc_default"
+    cas_fast = scratch / "cas_inc_fast"
     cas_strict = scratch / "cas_inc_strict"
 
     print(f"\n=== Incremental 1-line edit rebuild ({rel_src}, runs={runs}) ===")
@@ -242,6 +243,10 @@ def bench_incremental_edit(
         vargo_def = _run_mode(
             "vargo_default", [str(VARGO), "build", "--cas", str(cas_def), "--offline"]
         )
+        vargo_fast = _run_mode(
+            "vargo_fast_dev",
+            [str(VARGO), "build", "--cas", str(cas_fast), "--fast-dev", "--offline"],
+        )
         vargo_strict = _run_mode(
             "vargo_strict", [str(VARGO), "build", "--cas", str(cas_strict), "--strict", "--offline"]
         )
@@ -249,6 +254,7 @@ def bench_incremental_edit(
         src_file.write_text(orig_text, encoding="utf-8")
         shutil.rmtree(target, ignore_errors=True)
         shutil.rmtree(cas_def, ignore_errors=True)
+        shutil.rmtree(cas_fast, ignore_errors=True)
         shutil.rmtree(cas_strict, ignore_errors=True)
 
     return {
@@ -258,6 +264,7 @@ def bench_incremental_edit(
         "runs": runs,
         "vanilla_incremental": vanilla,
         "vargo_default": vargo_def,
+        "vargo_fast_dev": vargo_fast,
         "vargo_strict": vargo_strict,
     }
 

@@ -38,7 +38,7 @@ On a subsequent cache hit, Vargo re-hashes every recorded extra file and re-veri
 
 ## Primary-crate incremental preservation
 
-In default dev mode (`inc=primary`), Vargo leaves Cargo's incremental compilation enabled for your active primary workspace crate (running it directly under RAM Guard) while stripping incremental flags from non-primary dependency crates so 95–98% of a workspace hits the shared Hardlink CAS cleanly. Pass `--fast-dev` (`inc=off`) to cache 100% of crates including the primary crate.
+In default dev mode (`inc=primary`), primary workspace crates (including every member of a virtual workspace when building the full workspace) stay incremental and uncached under RAM Guard for ~0.3 s edit loops, while non-primary third-party dependencies have `-C incremental` stripped so they hit the shared Hardlink CAS cleanly. For fresh Git worktrees or CI runs that want 100% of workspace and dependency crates cached, use `vargo build --fast-dev`, `vargo build --release`, or `CARGO_INCREMENTAL=0 vargo build`. In `--strict` mode (`inc=on`), Cargo's `-C incremental` flag is preserved verbatim across both primary and non-primary workspace crates.
 
 ## Native system library passthrough
 

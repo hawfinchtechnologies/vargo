@@ -151,6 +151,11 @@ pub fn run_cargo(subcmd: &str, opts: &CargoOpts) -> i32 {
     if plan.incremental_off {
         cmd.env("CARGO_INCREMENTAL", "0");
     }
+    if opts.strict {
+        cmd.env("VARGO_STRICT", "1");
+    } else {
+        cmd.env_remove("VARGO_STRICT");
+    }
     if let Some(jobs) = plan.build_jobs {
         cmd.env("CARGO_BUILD_JOBS", jobs.to_string());
     }
