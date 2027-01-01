@@ -105,17 +105,24 @@ fn macos_sysctl_u64(mut mib: [libc::c_int; 2]) -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn macos_mach_avail_mb() -> Option<u64> {
     let mut vm_stat: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
     let mut count = (std::mem::size_of::<libc::vm_statistics64>()
         / std::mem::size_of::<libc::integer_t>())
         as libc::mach_msg_type_number_t;
-    let mut page_size: libc::vm_size_t = 4096;
 
-    // SAFETY: Mach host port and out-pointers are valid for `host_page_size` and `host_statistics64`.
+    // SAFETY: POSIX `sysconf(_SC_PAGESIZE)` and Mach `host_statistics64` with valid out-pointers.
+    let page_size: u64 = unsafe {
+        let ps = libc::sysconf(libc::_SC_PAGESIZE);
+        if ps > 0 {
+            ps as u64
+        } else {
+            4096
+        }
+    };
     unsafe {
         let host = libc::mach_host_self();
-        let _ = libc::host_page_size(host, &mut page_size);
         let rc = libc::host_statistics64(
             host,
             libc::HOST_VM_INFO64,
@@ -127,7 +134,7 @@ fn macos_mach_avail_mb() -> Option<u64> {
         }
     }
     let avail_pages = (vm_stat.free_count as u64).saturating_add(vm_stat.inactive_count as u64);
-    let avail_bytes = avail_pages.saturating_mul(page_size as u64);
+    let avail_bytes = avail_pages.saturating_mul(page_size);
     Some(avail_bytes / (1024 * 1024))
 }
 

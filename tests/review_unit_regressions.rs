@@ -4,7 +4,6 @@ mod common;
 
 use common::{vargo_bin, EphemeralDir};
 use std::fs;
-use std::path::Path;
 use std::process::Command;
 use vargo::cargo_config::{
     detect_cli_config_overrides, detect_env_config_rustflags_in, inspect_config_text,
@@ -294,31 +293,39 @@ fn n1_unit_detects_env_cli_dotted_and_inline_rustflags() {
 
 #[test]
 fn n5_unit_resolve_project_dir_from_manifest_path() {
-    let cwd = Path::new("/tmp/unrelated");
+    let base = std::env::temp_dir();
+    let cwd = base.join("unrelated");
+    let proj_manifest = base.join("proj").join("Cargo.toml");
     assert_eq!(
-        resolve_project_dir(cwd, &["--release".into()]),
-        cwd.to_path_buf()
+        resolve_project_dir(&cwd, &["--release".into()]),
+        cwd.clone()
     );
     assert_eq!(
         resolve_project_dir(
-            cwd,
-            &["--manifest-path".into(), "/opt/proj/Cargo.toml".into()]
+            &cwd,
+            &[
+                "--manifest-path".into(),
+                proj_manifest.to_string_lossy().into_owned()
+            ]
         ),
-        Path::new("/opt/proj").to_path_buf()
+        base.join("proj")
     );
     assert_eq!(
-        resolve_project_dir(cwd, &["--manifest-path=sub/Cargo.toml".into()]),
-        Path::new("/tmp/unrelated/sub").to_path_buf()
+        resolve_project_dir(&cwd, &["--manifest-path=sub/Cargo.toml".into()]),
+        cwd.join("sub")
     );
     assert_eq!(
         resolve_project_dir(
-            cwd,
+            &cwd,
             &[
                 "--".into(),
                 "--manifest-path".into(),
-                "/other/Cargo.toml".into()
+                base.join("other")
+                    .join("Cargo.toml")
+                    .to_string_lossy()
+                    .into_owned()
             ]
         ),
-        cwd.to_path_buf()
+        cwd
     );
 }

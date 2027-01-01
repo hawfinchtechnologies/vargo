@@ -12,11 +12,22 @@ pub struct LinkerChoice {
     pub rustflags: Vec<String>,
 }
 
-/// Detects the fastest available linker on `PATH` and returns its label and `rustc` flags.
+/// Detects the fastest available ELF linker on `PATH` (Linux) and returns its label and `rustc` flags.
+/// Non-Linux hosts (macOS Mach-O, Windows PE/MSVC) keep the system default linker to avoid ELF flag mismatches.
 pub fn detect_fast_linker() -> LinkerChoice {
-    let path_var = std::env::var_os("PATH").unwrap_or_default();
-    let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
-    detect_fast_linker_in_dirs(&dirs)
+    #[cfg(target_os = "linux")]
+    {
+        let path_var = std::env::var_os("PATH").unwrap_or_default();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path_var).collect();
+        detect_fast_linker_in_dirs(&dirs)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        LinkerChoice {
+            name: "default-ld".to_string(),
+            rustflags: Vec::new(),
+        }
+    }
 }
 
 /// Deterministic linker detection over an explicit list of directories (testable without mutating `PATH`).

@@ -107,25 +107,28 @@ fn linker_priority_detection() {
         "mold"
     );
 
-    make_exec(&bin.join("wild"));
-    // Old clang (< 12) does not support `--ld-path=`: must fall back to mold.
-    make_exec_script(
-        &bin.join("clang"),
-        "#!/bin/sh\necho 'clang version 10.0.1'\n",
-    );
-    assert_eq!(
-        detect_fast_linker_in_dirs(std::slice::from_ref(&bin)).name,
-        "mold"
-    );
+    #[cfg(unix)]
+    {
+        make_exec(&bin.join("wild"));
+        // Old clang (< 12) does not support `--ld-path=`: must fall back to mold.
+        make_exec_script(
+            &bin.join("clang"),
+            "#!/bin/sh\necho 'clang version 10.0.1'\n",
+        );
+        assert_eq!(
+            detect_fast_linker_in_dirs(std::slice::from_ref(&bin)).name,
+            "mold"
+        );
 
-    // Modern clang (>= 12) supports `--ld-path=`: selects wild.
-    make_exec_script(
-        &bin.join("clang"),
-        "#!/bin/sh\necho 'clang version 18.1.3'\n",
-    );
-    let c_wild = detect_fast_linker_in_dirs(std::slice::from_ref(&bin));
-    assert_eq!(c_wild.name, "wild");
-    assert!(c_wild.rustflags.iter().any(|f| f.contains("--ld-path=")));
+        // Modern clang (>= 12) supports `--ld-path=`: selects wild.
+        make_exec_script(
+            &bin.join("clang"),
+            "#!/bin/sh\necho 'clang version 18.1.3'\n",
+        );
+        let c_wild = detect_fast_linker_in_dirs(std::slice::from_ref(&bin));
+        assert_eq!(c_wild.name, "wild");
+        assert!(c_wild.rustflags.iter().any(|f| f.contains("--ld-path=")));
+    }
 }
 
 #[test]

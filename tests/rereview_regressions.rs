@@ -185,7 +185,12 @@ fn n5_e2e_manifest_path_respects_target_repo_cargo_config() {
         stderr.contains("debug=config") && stderr.contains("linker=config"),
         "{stderr}"
     );
-    assert!(repo.join("target/debug/flagdemo").is_file());
+    assert!(repo
+        .join(format!(
+            "target/debug/flagdemo{}",
+            std::env::consts::EXE_SUFFIX
+        ))
+        .is_file());
 }
 
 #[test]
