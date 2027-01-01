@@ -101,23 +101,25 @@ python3 bench/bench_real_repo.py
 
 ---
 
-## Vargo vs sccache — When to Use Each
+## Choosing Between Vargo, kache, and sccache
 
-- **Use Vargo** on local developer laptops, low-RAM CI runners, and multi-worktree / AI-agent workflows where you want zero-copy hardlinks across `target/` folders, live RAM Guard OOM prevention, automatic fast-linker wiring, and zero background daemon or server setup.
-- **Use sccache** when your team needs a **shared remote cache** backed by S3, GCS, Azure Blob, or Redis across multiple developers and CI machines.
+- **Use Vargo** when you want a **single zero-daemon binary** that combines verified hardlink caching with automatic cold-build RAM/debuginfo tuning, auto fast-linker wiring (`wild`/`mold`/`lld`), live RAM Guard, and diff-aware `--changed` testing—100% local with zero background service or network calls.
+- **Use kache** when you want local CoW/hardlink caching with optional S3/GCS/OCI remote storage, C/C++/CUDA support, and a background daemon.
+- **Use sccache** when your team needs a mature multi-language **shared remote cache** (S3, GCS, Azure Blob, Redis, GitHub Actions) or distributed compilation.
 
 ## Comparison with Existing Tools
 
-| Capability | Vargo | kache | sccache | Hurry | cargo-sweep |
-|---|:-:|:-:|:-:|:-:|:-:|
-| Zero-copy hardlink artifact cache | **Yes** | Yes | Copy only | Remote | No |
-| Live RAM Guard (OOM prevention) | **Yes** | No | No | No | No |
-| Cold-build RAM & time tuning | **Yes** | No | No | No | No |
-| Auto fast linker (`wild`/`mold`/`lld`) | **Yes** | No | No | No | No |
-| Live compiler streaming (pipelining) | **Yes** | Yes | Partial | Yes | N/A |
-| Diff-aware testing (`--changed`) | **Yes** | No | No | No | No |
-| Budget-based LRU disk GC | **Yes** | Manual | Size cap | Remote | Age-based |
-| Zero daemon / zero server required | **Yes** | Yes | No (daemon) | No (server) | Yes |
+| Capability | Vargo | kache (`v2.6`) | sccache (`v0.23`) | cargo-sweep (`v0.8`) |
+|---|:-:|:-:|:-:|:-:|
+| Zero-copy hardlink / CoW cache | **Yes** (hardlink) | Yes (CoW/hardlink) | No (copy) | No |
+| Memory-aware pacing / RAM Guard | **Yes** | Yes (pressure scheduler) | No | No |
+| Cold-build RAM & debug tuning | **Yes** | No | No | No |
+| Auto fast linker (`wild`/`mold`/`lld`) | **Yes** | No | No | No |
+| Cargo pipelining streaming | **Yes** | Yes | Yes (`.rmeta`) | N/A |
+| Diff-aware testing (`--changed`) | **Yes** | No | No | No |
+| Budget-based disk GC | **Yes** (LRU) | Yes (budget GC) | Yes (LRU cap) | Yes (`--maxsize` / `--time`) |
+| Shared remote cache (S3 / GCS) | No (local-only) | Yes (optional) | Yes | No |
+| Single binary, zero daemon | **Yes** | Optional (v2 daemon default) | No (daemon) | Yes |
 
 ---
 
