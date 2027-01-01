@@ -13,12 +13,14 @@ Vargo is a single-binary (~1.9 MiB), daemon-free drop-in accelerator for Cargo w
 > **Scope & Safety:** Vargo is built for developer laptops, low-RAM CI runners, and multi-worktree / AI-agent workflows. For production release builds, use `vargo build --release --strict` or `VARGO_DISABLE=1`. **If anything ever looks unexpected, run `VARGO_DISABLE=1 vargo ...` to bypass immediately.**
 
 ```bash
-cargo install vargo
+cargo binstall vargo     # instant prebuilt binary (or: cargo install vargo)
 vargo doctor
 vargo build              # faster cold builds, lower RAM, auto fast linker, hardlink CAS
 vargo build --fast-dev   # minimum RAM & disk for rapid local iteration
 vargo test --changed     # test only crates affected by uncommitted Git changes
 ```
+
+![Vargo terminal demo](assets/vargo-demo.gif)
 
 ---
 
@@ -144,7 +146,10 @@ Pass `--no-fast-linker` to keep your default system linker, `-j N` to override C
 ### Install
 
 ```bash
-# From crates.io
+# Instant prebuilt binary via cargo-binstall
+cargo binstall vargo
+
+# Or compile from crates.io
 cargo install vargo
 
 # Or build from source

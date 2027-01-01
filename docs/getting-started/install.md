@@ -10,7 +10,11 @@ Vargo ships as a single standalone command-line binary with no background servic
 
 ## Install with Cargo
 
+Install a prebuilt release binary in seconds with `cargo-binstall`, or compile from source via `crates.io`:
+
 ```bash
+cargo binstall vargo
+# or
 cargo install vargo
 ```
 

@@ -17,6 +17,7 @@ exclude = [
     ".github/*",
     ".gitlab-ci.yml",
     "STEERING.md",
+    "assets/*",
     "bench/*",
     "blood-poc/*",
     "dist/*",
@@ -27,6 +28,15 @@ exclude = [
     "rust-poc/*",
     "tools/*",
 ]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.tar.gz"
+bin-dir = "{ name }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ target }.zip"
+pkg-fmt = "zip"
 
 [dependencies]
 blake3 = "1.8"

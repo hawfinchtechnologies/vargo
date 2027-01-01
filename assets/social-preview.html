@@ -1,0 +1,334 @@
+<!-- BRIEF: GitHub 1280x640 Open Graph social preview card for Vargo (Cargo build accelerator). Dark developer aesthetic (#0B1120), emerald/cyan accent glow, crisp Liberation Sans/Mono typography, left brand + tagline + cargo binstall command + 3 capability pills, right benchmark comparison card with real 3-run median bars (-70% RAM, -68% disk, 25x warm clean). -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 640px;
+    overflow: hidden;
+    background: #0B1120;
+    color: #F8FAFC;
+    font-family: "Liberation Sans", sans-serif;
+  }
+  #canvas {
+    position: relative;
+    width: 1280px;
+    height: 640px;
+    padding: 54px 60px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 44px;
+    background:
+      radial-gradient(circle at 18% 20%, rgba(20, 184, 166, 0.20), transparent 46%),
+      radial-gradient(circle at 86% 82%, rgba(56, 189, 248, 0.16), transparent 48%),
+      linear-gradient(135deg, #0B1120 0%, #0F172A 55%, #111827 100%);
+  }
+  #grid-overlay {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+  }
+  #left-hero {
+    position: relative;
+    z-index: 2;
+    flex: 1.08;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  #brand-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  #logo-mark {
+    width: 60px;
+    height: 60px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #14B8A6 0%, #0EA5E9 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 12px 30px rgba(20, 184, 166, 0.30);
+  }
+  #brand-name {
+    font-size: 62px;
+    font-weight: 700;
+    letter-spacing: -2px;
+    line-height: 1;
+    color: #F8FAFC;
+  }
+  #version-pill {
+    margin-left: 4px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    background: rgba(20, 184, 166, 0.14);
+    border: 1px solid rgba(45, 212, 191, 0.35);
+    color: #5EEAD4;
+    font-family: "Liberation Mono", monospace;
+    font-size: 16px;
+    font-weight: 700;
+  }
+  #headline {
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.28;
+    color: #E2E8F0;
+    letter-spacing: -0.4px;
+  }
+  #headline span {
+    color: #2DD4BF;
+  }
+  #subcopy {
+    font-size: 18px;
+    line-height: 1.48;
+    color: #94A3B8;
+    max-width: 560px;
+  }
+  #install-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    width: fit-content;
+    padding: 13px 20px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.90);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    font-family: "Liberation Mono", monospace;
+    font-size: 19px;
+    color: #F1F5F9;
+    box-shadow: 0 10px 24px rgba(2, 6, 23, 0.45);
+  }
+  #install-box .prompt { color: #2DD4BF; font-weight: 700; }
+  #feature-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 4px;
+  }
+  .pill {
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: rgba(30, 41, 59, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    color: #CBD5E1;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  #right-card {
+    position: relative;
+    z-index: 2;
+    width: 520px;
+    padding: 28px 30px;
+    border-radius: 20px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    box-shadow: 0 24px 56px rgba(2, 6, 23, 0.60);
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+  #card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 14px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  }
+  #card-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.9px;
+    text-transform: uppercase;
+    color: #94A3B8;
+  }
+  #card-badge {
+    font-family: "Liberation Mono", monospace;
+    font-size: 13px;
+    color: #5EEAD4;
+    background: rgba(20, 184, 166, 0.12);
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .metric {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .metric-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .metric-label {
+    font-size: 16px;
+    font-weight: 700;
+    color: #E2E8F0;
+  }
+  .metric-win {
+    font-family: "Liberation Mono", monospace;
+    font-size: 16px;
+    font-weight: 700;
+    color: #34D399;
+  }
+  .bar-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-family: "Liberation Mono", monospace;
+    font-size: 13px;
+  }
+  .bar-tag {
+    width: 62px;
+    color: #94A3B8;
+  }
+  .bar-track {
+    flex: 1;
+    height: 14px;
+    border-radius: 999px;
+    background: rgba(30, 41, 59, 0.95);
+    overflow: hidden;
+  }
+  .bar-fill-base {
+    height: 100%;
+    border-radius: 999px;
+    background: #475569;
+  }
+  .bar-fill-vargo {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #14B8A6 0%, #38BDF8 100%);
+  }
+  .bar-val {
+    width: 82px;
+    text-align: right;
+    color: #CBD5E1;
+  }
+  .bar-val.hi {
+    color: #5EEAD4;
+    font-weight: 700;
+  }
+  #card-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(148, 163, 184, 0.14);
+    font-family: "Liberation Mono", monospace;
+    font-size: 13px;
+    color: #64748B;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div id="canvas">
+  <div id="grid-overlay"></div>
+
+  <div id="left-hero">
+    <div id="brand-row">
+      <div id="logo-mark">
+        <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+          <path d="M13 2L4.5 13.5H11.5L10.5 22L19.5 10.5H12.5L13 2Z" fill="#0B1120" stroke="#0B1120" stroke-width="1.2" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div id="brand-name">vargo</div>
+      <div id="version-pill">v0.1.0</div>
+    </div>
+
+    <div id="headline">
+      Drop-in <span>Cargo</span> build accelerator.<br />
+      Lower RAM. Less disk. Fast rebuilds.
+    </div>
+
+    <div id="subcopy">
+      Single-binary hardlink artifact cache, live RAM Guard OOM protection, automatic fast linker, and diff-aware testing.
+    </div>
+
+    <div id="install-box">
+      <span class="prompt">$</span>
+      <span>cargo binstall vargo &amp;&amp; vargo build</span>
+    </div>
+
+    <div id="feature-pills">
+      <span class="pill">Zero Daemon</span>
+      <span class="pill">100% Local</span>
+      <span class="pill">Linux · macOS · Windows</span>
+      <span class="pill">Apache-2.0</span>
+    </div>
+  </div>
+
+  <div id="right-card">
+    <div id="card-header">
+      <span id="card-title">Measured Real-World OSS Gains</span>
+      <span id="card-badge">3-run median</span>
+    </div>
+
+    <div id="metric-ram" class="metric">
+      <div class="metric-top">
+        <span class="metric-label">hyperfine Cold Peak RAM</span>
+        <span class="metric-win">-70% RAM</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-tag">cargo</span>
+        <div class="bar-track"><div class="bar-fill-base" style="width:100%"></div></div>
+        <span class="bar-val">3,028 MiB</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-tag">vargo</span>
+        <div class="bar-track"><div class="bar-fill-vargo" style="width:30%"></div></div>
+        <span class="bar-val hi">902 MiB</span>
+      </div>
+    </div>
+
+    <div id="metric-disk" class="metric">
+      <div class="metric-top">
+        <span class="metric-label">ripgrep 3x Worktree Disk</span>
+        <span class="metric-win">-67.5% disk</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-tag">cargo</span>
+        <div class="bar-track"><div class="bar-fill-base" style="width:100%"></div></div>
+        <span class="bar-val">1,100 MiB</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-tag">vargo</span>
+        <div class="bar-track"><div class="bar-fill-vargo" style="width:32.5%"></div></div>
+        <span class="bar-val hi">358 MiB</span>
+      </div>
+    </div>
+
+    <div id="metric-warm" class="metric">
+      <div class="metric-top">
+        <span class="metric-label">ripgrep Warm Clean (--release)</span>
+        <span class="metric-win">25.0x faster</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-tag">cargo</span>
+        <div class="bar-track"><div class="bar-fill-base" style="width:100%"></div></div>
+        <span class="bar-val">5.77 s</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-tag">vargo</span>
+        <div class="bar-track"><div class="bar-fill-vargo" style="width:6%"></div></div>
+        <span class="bar-val hi">0.23 s</span>
+      </div>
+    </div>
+
+    <div id="card-footer">
+      <span>hawfinchtechnologies/vargo</span>
+      <span>VARGO_DISABLE=1 bypass</span>
+    </div>
+  </div>
+</div>
+</body>
+</html>
