@@ -1,0 +1,226 @@
+namespace rfb
+
+pub const OUT_DIR_TOKEN: str = "__RFB_OUT_DIR__"
+
+pub struct BlobRef {
+    pub name: str,
+    pub hash: str,
+}
+
+pub struct TextArtifact {
+    pub name: str,
+    pub content: str,
+}
+
+pub struct CachedEntry {
+    pub blobs: Vec<BlobRef>,
+    pub texts: Vec<TextArtifact>,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+pub fn ensure_cas_dirs(cas_dir: str) needs { std.sys.Fs } {
+    let subs: Vec<str> = ["blobs", "entries", "locks", "tmp"]
+    let i: u64 = 0u64
+    while i < subs.len() {
+        let _ = try { std.sys.Fs.make_dir_all(std.path.join(cas_dir, subs[i]))?; true }
+            catch { std.sys.IoError { .. } => false }
+        i += 1u64
+    }
+}
+
+pub fn load_manifest(cas_dir: str, key: str) -> Option<CachedEntry> needs { std.sys.Fs } {
+    let path = std.path.join(std.path.join(cas_dir, "entries"), "${key}.manifest")
+    let data = try { std.sys.Fs.read_text(path)? }
+        catch {
+            std.sys.IoError { .. } => return .None,
+            std.Malformed { .. } => return .None,
+        }
+    let blobs: Vec<BlobRef> = []
+    let texts: Vec<TextArtifact> = []
+    let stdout_s = ""
+    let stderr_s = ""
+
+    let pos: u64 = 0u64
+    let n = data.len()
+    while pos < n {
+        let nl = try { data.find_from("\n", pos)? } catch { std.NotFound => return .None }
+        let line = data[pos..nl].clone()
+        pos = nl + 1u64
+        let parts = line.split("\t")
+        if parts.is_empty() {
+            return .None
+        }
+        let tag = parts[0u64]
+        if tag == "B" && parts.len() == 3u64 {
+            let bpath = std.path.join(std.path.join(cas_dir, "blobs"), parts[2u64])
+            let ok = try { std.sys.Fs.exists(bpath)? } catch { std.sys.IoError { .. } => false }
+            if !ok {
+                return .None
+            }
+            blobs.push(BlobRef { name: parts[1u64].clone(), hash: parts[2u64].clone() })
+        } else if tag == "T" && parts.len() == 3u64 {
+            let blen = try { std.num.parse_u64(parts[2u64])? }
+                catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            if pos + blen > n {
+                return .None
+            }
+            let body = data[pos..pos + blen].clone()
+            pos = pos + blen + 1u64
+            texts.push(TextArtifact { name: parts[1u64].clone(), content: body })
+        } else if tag == "O" && parts.len() == 2u64 {
+            let blen = try { std.num.parse_u64(parts[1u64])? }
+                catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            if pos + blen > n {
+                return .None
+            }
+            stdout_s = data[pos..pos + blen].clone()
+            pos = pos + blen + 1u64
+        } else if tag == "E" && parts.len() == 2u64 {
+            let blen = try { std.num.parse_u64(parts[1u64])? }
+                catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
+            if pos + blen > n {
+                return .None
+            }
+            stderr_s = data[pos..pos + blen].clone()
+            pos = pos + blen + 1u64
+        } else {
+            return .None
+        }
+    }
+    .Some(CachedEntry { blobs: blobs, texts: texts, stdout: stdout_s, stderr: stderr_s })
+}
+
+pub fn hardlink_or_copy(src: str, dst: str) -> bool needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(dst)?; true } catch { std.sys.IoError { .. } => false }
+    let linked = try {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(src), std.path.OsPath.from_str(dst))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if linked {
+        return true
+    }
+    try {
+        let _ = std.sys.Fs.copy_file(src, dst)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn write_fast(path: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate)?
+        let ok = try { std.sys.Fs.write_all(fd, bytes)?; true }
+            catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.close_quiet(move fd)
+        ok
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+pub fn restore_entry(cas_dir: str, out_dir: str, entry: CachedEntry) -> bool needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(out_dir)?; true }
+        catch { std.sys.IoError { .. } => return false }
+    let bi: u64 = 0u64
+    while bi < entry.blobs.len() {
+        let b = entry.blobs[bi]
+        let src = std.path.join(std.path.join(cas_dir, "blobs"), b.hash)
+        let dst = std.path.join(out_dir, b.name)
+        if !hardlink_or_copy(src, dst) {
+            return false
+        }
+        bi += 1u64
+    }
+    let ti: u64 = 0u64
+    while ti < entry.texts.len() {
+        let t = entry.texts[ti]
+        let dst = std.path.join(out_dir, t.name)
+        let rewritten = t.content.replace(OUT_DIR_TOKEN, out_dir)
+        let raw = std.bytes.of_str(rewritten)
+        if !write_fast(dst, raw.view_of()) {
+            return false
+        }
+        ti += 1u64
+    }
+    true
+}
+
+pub fn store_entry(
+    cas_dir: str,
+    key: str,
+    out_dir: str,
+    artifact_names: Vec<str>,
+    stdout: str,
+    stderr: str,
+) needs { std.sys.Fs, std.sys.Process } {
+    let buf = std.bytes.Bytes.with_capacity(4096u64)
+    let pid = std.sys.Process.pid()
+    let ai: u64 = 0u64
+    while ai < artifact_names.len() {
+        let name = artifact_names[ai]
+        let full = std.path.join(out_dir, name)
+        if name.ends_with(".d") {
+            let raw = try { std.sys.Fs.read_text(full)? }
+                catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+            let norm = raw.replace(out_dir, OUT_DIR_TOKEN)
+            buf.push_str("T\t${name}\t${norm.len()}\n")
+            buf.push_str(norm)
+            buf.push_byte(10u8)
+        } else {
+            match hash_file(full) {
+                .Some(bhash) => {
+                    let bpath = std.path.join(std.path.join(cas_dir, "blobs"), bhash)
+                    let exists = try { std.sys.Fs.exists(bpath)? }
+                        catch { std.sys.IoError { .. } => false }
+                    if !exists {
+                        let tmp = std.path.join(std.path.join(cas_dir, "tmp"), "b_${pid}_${bhash}")
+                        if hardlink_or_copy(full, tmp) {
+                            let _ = try { std.sys.Fs.rename(tmp, bpath)?; true }
+                                catch { std.sys.IoError { .. } => false }
+                            let _ = try { std.sys.Fs.remove(tmp)?; true }
+                                catch { std.sys.IoError { .. } => false }
+                        }
+                    }
+                    buf.push_str("B\t${name}\t${bhash}\n")
+                }
+                .None => {}
+            }
+        }
+        ai += 1u64
+    }
+
+    let out_norm = stdout.replace(out_dir, OUT_DIR_TOKEN)
+    let err_norm = stderr.replace(out_dir, OUT_DIR_TOKEN)
+    buf.push_str("O\t${out_norm.len()}\n")
+    buf.push_str(out_norm)
+    buf.push_byte(10u8)
+    buf.push_str("E\t${err_norm.len()}\n")
+    buf.push_str(err_norm)
+    buf.push_byte(10u8)
+
+    let tmp_m = std.path.join(std.path.join(cas_dir, "tmp"), "m_${pid}_${key}")
+    let final_m = std.path.join(std.path.join(cas_dir, "entries"), "${key}.manifest")
+    if write_fast(tmp_m, buf.view_of()) {
+        let _ = try { std.sys.Fs.rename(tmp_m, final_m)?; true }
+            catch { std.sys.IoError { .. } => false }
+    }
+}
+
+pub fn record_metric(cas_dir: str, hit: bool) needs { std.sys.Fs } {
+    let fname = if hit { "hits.log" } else { "misses.log" }
+    let fpath = std.path.join(cas_dir, fname)
+    let _ = try {
+        let fd = std.sys.Fs.open(fpath, std.sys.OpenHow.Append)?
+        let one = std.bytes.of_str("1")
+        let _ = try { std.sys.Fs.write_all(fd, one.view_of())?; true }
+            catch { std.sys.IoError { .. } => false }
+        std.sys.Fs.close_quiet(move fd)
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

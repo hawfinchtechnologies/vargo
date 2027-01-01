@@ -1,0 +1,131 @@
+namespace rfb
+
+pub struct RamConfig {
+    pub reserve_mb: u64,
+    pub per_job_mb: u64,
+    pub max_jobs: u64,
+}
+
+fn env_u64(key: str, default_val: u64) -> u64 needs { std.sys.Env } {
+    match std.sys.Env.var(key) {
+        .Some(v) => {
+            try { std.num.parse_u64(v.trim())? }
+            catch {
+                std.Malformed { .. } => default_val,
+                std.Overflow { .. } => default_val,
+            }
+        }
+        .None => default_val,
+    }
+}
+
+pub fn ram_config_from_env() -> RamConfig needs { std.sys.Env, std.sys.Fs } {
+    let reserve_mb = env_u64("RFB_RAM_RESERVE_MB", 1024u64)
+    let per_raw = env_u64("RFB_PER_JOB_MB", 450u64)
+    let per_job_mb = if per_raw < 64u64 { 64u64 } else { per_raw }
+    let cpus = count_cpus()
+    let max_raw = env_u64("RFB_MAX_JOBS", cpus)
+    let max_jobs = if max_raw < 1u64 { 1u64 } else { max_raw }
+    RamConfig {
+        reserve_mb: reserve_mb,
+        per_job_mb: per_job_mb,
+        max_jobs: max_jobs,
+    }
+}
+
+fn count_cpus() -> u64 needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/cpuinfo")? }
+        catch {
+            std.sys.IoError { .. } => "",
+            std.Malformed { .. } => "",
+        }
+    let count: u64 = 0u64
+    let lines = text.lines()
+    let i: u64 = 0u64
+    while i < lines.len() {
+        if lines[i].starts_with("processor") {
+            count += 1u64
+        }
+        i += 1u64
+    }
+    if count == 0u64 { 4u64 } else { count }
+}
+
+fn parse_first_u64(s: str) -> u64 {
+    let t = s.trim()
+    let parts = t.split(" ")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let p = parts[i].trim()
+        if !p.is_empty() {
+            return try { std.num.parse_u64(p)? }
+                catch {
+                    std.Malformed { .. } => 0u64,
+                    std.Overflow { .. } => 0u64,
+                }
+        }
+        i += 1u64
+    }
+    0u64
+}
+
+pub fn read_mem_mb() -> (u64, u64) needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text("/proc/meminfo")? }
+        catch {
+            std.sys.IoError { .. } => return (8192u64, 4096u64),
+            std.Malformed { .. } => return (8192u64, 4096u64),
+        }
+    let total_kb: u64 = 0u64
+    let avail_kb: u64 = 0u64
+    let lines = text.lines()
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line = lines[i]
+        if line.starts_with("MemTotal:") {
+            total_kb = parse_first_u64(line[9u64..line.len()].clone())
+        } else if line.starts_with("MemAvailable:") {
+            avail_kb = parse_first_u64(line[13u64..line.len()].clone())
+        }
+        i += 1u64
+    }
+    (total_kb / 1024u64, avail_kb / 1024u64)
+}
+
+pub fn allowed_slots(cfg: RamConfig) -> u64 needs { std.sys.Fs } {
+    let (_, avail_mb) = read_mem_mb()
+    let usable = if avail_mb > cfg.reserve_mb { avail_mb - cfg.reserve_mb } else { 0u64 }
+    let slots = usable / cfg.per_job_mb
+    if slots < 1u64 {
+        1u64
+    } else if slots > cfg.max_jobs {
+        cfg.max_jobs
+    } else {
+        slots
+    }
+}
+
+pub fn acquire_slot(cas_dir: str, cfg: RamConfig) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } {
+    let lock_dir = std.path.join(cas_dir, "locks")
+    let _ = try { std.sys.Fs.make_dir_all(lock_dir)?; true }
+        catch { std.sys.IoError { .. } => false }
+
+    while true {
+        let limit = allowed_slots(cfg)
+        let slot: u64 = 0u64
+        while slot < limit {
+            let p = std.path.join(lock_dir, "slot_${slot}.lock")
+            let maybe_lock = try {
+                std.sys.Fs.try_lock_path(p, std.sys.Fs.Lock.Kind.Exclusive)?
+            } catch {
+                std.sys.IoError { .. } => .None,
+            }
+            match maybe_lock {
+                .Some(lock) => return .Some(lock),
+                .None => {}
+            }
+            slot += 1u64
+        }
+        std.time.sleep(std.time.millis(20i64))
+    }
+    .None
+}

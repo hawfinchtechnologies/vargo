@@ -1,0 +1,271 @@
+namespace rfb
+
+pub struct LinkerChoice {
+    pub name: str,
+    pub flags: str,
+}
+
+pub fn default_cas_dir() -> str needs { std.sys.Env } {
+    match std.sys.Env.var("RFB_CAS_DIR") {
+        .Some(v) => {
+            if !v.is_empty() {
+                return v
+            }
+        }
+        .None => {}
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    std.path.join(std.path.join(home, ".cache"), "rfb-cas")
+}
+
+pub fn should_passthrough(args: Vec<str>) -> bool {
+    let has_out_dir = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "-vV" || a == "-V" || a == "--version" || a.starts_with("--print") {
+            return true
+        }
+        if a == "--crate-name" && i + 1u64 < args.len() {
+            let n = args[i + 1u64]
+            if n == "___" || n == "build_script_build" {
+                return true
+            }
+        }
+        if a == "--out-dir" {
+            has_out_dir = true
+        }
+        i += 1u64
+    }
+    !has_out_dir
+}
+
+pub fn exit_code(status: std.sys.Exit) -> u8 {
+    match status {
+        .Code { code } => code,
+        .Signal { number } => 128u8,
+        .Unknown => 1u8,
+    }
+}
+
+fn is_build_script(args: Vec<str>) -> bool {
+    let i: u64 = 0u64
+    while i + 1u64 < args.len() {
+        if args[i] == "--crate-name" && args[i + 1u64] == "build_script_build" {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn run_wrapper(rustc: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    if should_passthrough(args) {
+        if is_build_script(args) {
+            let cas_dir = default_cas_dir()
+            ensure_cas_dirs(cas_dir)
+            let guard = acquire_slot(cas_dir, ram_config_from_env())
+            let code = exec_passthrough(rustc, args)
+            match guard {
+                .Some(lock) => lock.release(),
+                .None => {}
+            }
+            return code
+        }
+        return exec_passthrough(rustc, args)
+    }
+
+    let cas_dir = default_cas_dir()
+    ensure_cas_dirs(cas_dir)
+
+    let info = match compute_cache_key(cas_dir, rustc, args) {
+        .Some(k) => k,
+        .None => return exec_passthrough(rustc, args),
+    }
+
+    match load_manifest(cas_dir, info.key) {
+        .Some(entry) => {
+            if restore_entry(cas_dir, info.out_dir, entry) {
+                let out_s = entry.stdout.replace(OUT_DIR_TOKEN, info.out_dir)
+                let err_s = entry.stderr.replace(OUT_DIR_TOKEN, info.out_dir)
+                let _ = try { std.sys.Stdio.write_out(std.bytes.of_str(out_s).view_of())?; true }
+                    catch { std.sys.IoError { .. } => false }
+                let _ = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(err_s).view_of())?; true }
+                    catch { std.sys.IoError { .. } => false }
+                record_metric(cas_dir, true)
+                return 0u8
+            }
+        }
+        .None => {}
+    }
+
+    let cfg = ram_config_from_env()
+    let guard = acquire_slot(cas_dir, cfg)
+
+    let (code, err_str) = run_streaming_stderr(rustc, args)
+
+    match guard {
+        .Some(lock) => lock.release(),
+        .None => {}
+    }
+
+    if code == 0u8 {
+        let arts = collect_crate_artifacts(info.out_dir, info.crate_name, info.extra_filename)
+        store_entry(cas_dir, info.key, info.out_dir, arts, "", err_str)
+        record_metric(cas_dir, false)
+    }
+    code
+}
+
+fn run_streaming_stderr(rustc: str, args: Vec<str>) -> (u8, str) needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        program: rustc.clone(),
+        args: args.clone(),
+        cwd: "",
+        env: .None,
+        stdout: std.sys.Stream.Inherit,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Inherit,
+        stdout: std.sys.Stream.Inherit,
+        stderr: std.sys.Stream.Capture,
+        own_group: false,
+        reset_sigpipe: false,
+        detached: false,
+    }
+    let child_opt: Option<std.sys.IoChild> = try {
+        .Some(std.sys.spawn_io(cmd, opts)?)
+    } catch {
+        std.sys.IoError { .. } => .None,
+    }
+    let child = match child_opt {
+        .Some(c) => c,
+        .None => {
+            std.sys.Stdio.eprintln("rfb-blood: failed to spawn ${rustc}")
+            return (1u8, "")
+        }
+    }
+    let err_all = std.bytes.Bytes.with_capacity(4096u64)
+    let chunk = std.bytes.Bytes.with_capacity(8192u64)
+    while true {
+        chunk.clear()
+        let n = try { child.read_stderr_some(mut chunk)? }
+            catch { std.sys.IoError { .. } => 0u64 }
+        if n == 0u64 {
+            break
+        }
+        let v = chunk.view_of()
+        let _ = try { std.sys.Stdio.write_err_bytes(v)?; true }
+            catch { std.sys.IoError { .. } => false }
+        err_all.push_bytes(v)
+    }
+    let status = try { child.wait()? }
+        catch { std.sys.IoError { .. } => std.sys.Exit.Unknown }
+    let err_s = try { err_all.to_str()? } catch { std.Malformed { .. } => "" }
+    (exit_code(status), err_s)
+}
+
+fn exec_passthrough(rustc: str, args: Vec<str>) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.Command {
+        program: rustc.clone(),
+        args: args.clone(),
+        cwd: "",
+        env: .None,
+        stdout: std.sys.Stream.Inherit,
+        stderr: std.sys.Stream.Inherit,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    try {
+        exit_code(std.sys.Process.run_status(cmd)?.status)
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("rfb-blood: failed to run ${rustc}")
+            1u8
+        }
+    }
+}
+
+fn collect_crate_artifacts(out_dir: str, crate_name: str, extra: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    let entries = try { std.sys.Fs.list(out_dir)? }
+        catch { std.sys.IoError { .. } => return found }
+    let stem = "${crate_name}${extra}"
+    let stem_dot = "${stem}."
+    let lib_dot = "lib${stem}."
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        if e.kind == std.sys.FileKind.File {
+            let n = e.name
+            if n == stem || n.starts_with(stem_dot) || n.starts_with(lib_dot) {
+                found.push(n.clone())
+            }
+        }
+        i += 1u64
+    }
+    found.sort()
+    found
+}
+
+pub fn detect_fast_linker() -> LinkerChoice needs { std.sys.Env, std.sys.Fs } {
+    let has_clang = find_in_path("clang").is_some()
+    match find_in_path("wild") {
+        .Some(w) => {
+            if has_clang {
+                return LinkerChoice {
+                    name: "wild",
+                    flags: "-C linker=clang -C link-arg=--ld-path=${w}",
+                }
+            }
+        }
+        .None => {}
+    }
+    if find_in_path("mold").is_some() {
+        return LinkerChoice { name: "mold", flags: "-C link-arg=-fuse-ld=mold" }
+    }
+    match find_in_path("ld.lld") {
+        .Some(lld) => {
+            if has_clang {
+                return LinkerChoice {
+                    name: "lld",
+                    flags: "-C linker=clang -C link-arg=--ld-path=${lld}",
+                }
+            }
+        }
+        .None => {}
+    }
+    if find_in_path("ld.gold").is_some() {
+        return LinkerChoice { name: "gold", flags: "-C link-arg=-fuse-ld=gold" }
+    }
+    LinkerChoice { name: "default-ld", flags: "" }
+}
+
+fn find_in_path(bin: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let path_var = std.sys.Env.var("PATH") ?? ""
+    if path_var.is_empty() {
+        return .None
+    }
+    let dirs = path_var.split(":")
+    let i: u64 = 0u64
+    while i < dirs.len() {
+        let d = dirs[i]
+        if !d.is_empty() {
+            let cand = std.path.join(d, bin)
+            let is_exec = try {
+                let st = std.sys.Fs.stat(cand)?
+                st.kind == std.sys.FileKind.File && (st.mode & 73u16) != 0u16
+            } catch {
+                std.sys.IoError { .. } => false,
+            }
+            if is_exec {
+                return .Some(cand)
+            }
+        }
+        i += 1u64
+    }
+    .None
+}

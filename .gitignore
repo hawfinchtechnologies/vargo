@@ -1,0 +1,10 @@
+/target/
+/site/
+/.agent-tasks/
+/rust-poc/target/
+/blood-poc/target/
+/fixture-ws/
+/fuzz/target/
+/fuzz/artifacts/
+*.db-shm
+*.db-wal

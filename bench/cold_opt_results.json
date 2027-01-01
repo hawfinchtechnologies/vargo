@@ -1,0 +1,32 @@
+{
+  "vanilla_debug": {
+    "cold_s": 3.8,
+    "peak_rss_mb": 2082.6,
+    "target_mb": 383.2,
+    "rg_ok": true
+  },
+  "rust_default": {
+    "cold_s": 3.22,
+    "peak_rss_mb": 1251.5,
+    "target_mb": 190.7,
+    "rg_ok": true
+  },
+  "blood_default": {
+    "cold_s": 3.27,
+    "peak_rss_mb": 1210.0,
+    "target_mb": 190.7,
+    "rg_ok": true
+  },
+  "rust_fast_dev": {
+    "cold_s": 3.117,
+    "peak_rss_mb": 799.5,
+    "target_mb": 171.3,
+    "rg_ok": true
+  },
+  "blood_fast_dev": {
+    "cold_s": 3.119,
+    "peak_rss_mb": 847.4,
+    "target_mb": 171.3,
+    "rg_ok": true
+  }
+}

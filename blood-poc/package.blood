@@ -1,0 +1,5 @@
+Package {
+    name: "rfb"
+    version: "0.1.0"
+    entry: "rfb.main"
+}

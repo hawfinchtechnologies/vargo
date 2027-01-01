@@ -1,0 +1,289 @@
+namespace rfb
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.is_empty() {
+            print_usage()
+            return
+        }
+
+        let first = args[0u64]
+        let wrap_env = std.sys.Env.var("RFB_WRAPPER_MODE") ?? ""
+        if wrap_env == "1" || is_rustc_arg(first) {
+            let tail = args.slice(1u64, args.len())
+            let code = run_wrapper(first, tail)
+            if code != 0u8 {
+                std.sys.Process.exit(code)
+            }
+            return
+        }
+
+        let rest = args.slice(1u64, args.len())
+        if first == "build" {
+            let code = cmd_cargo("build", rest)
+            if code != 0u8 {
+                std.sys.Process.exit(code)
+            }
+        } else if first == "bench" {
+            let code = cmd_cargo("bench", rest)
+            if code != 0u8 {
+                std.sys.Process.exit(code)
+            }
+        } else if first == "stats" {
+            cmd_stats(rest)
+        } else if first == "gc" {
+            cmd_gc(rest)
+        } else if first == "bench-hash" {
+            cmd_bench_hash(rest)
+        } else if first == "noop" {
+            return
+        } else {
+            print_usage()
+            std.sys.Process.exit(1u8)
+        }
+    }
+}
+
+fn is_rustc_arg(arg: str) -> bool {
+    let base = path_basename(arg)
+    base == "rustc" || base == "rustc.exe"
+}
+
+fn build_child_env(self_exe: str, cas_dir: str, rustflags: str, smart_jobs: u64) -> Vec<str> needs { std.sys.Env } {
+    let pairs = std.sys.Env.vars()
+    let env_list: Vec<str> = []
+    let i: u64 = 0u64
+    while i < pairs.len() {
+        let (k, v) = pairs[i]
+        let skip = k == "RUSTC_WRAPPER"
+            || k == "RFB_CAS_DIR"
+            || k == "CARGO_INCREMENTAL"
+            || k == "RUSTFLAGS"
+            || k == "MALLOC_ARENA_MAX"
+            || (smart_jobs > 0u64 && k == "CARGO_BUILD_JOBS")
+        if !skip {
+            env_list.push("${k}=${v}")
+        }
+        i += 1u64
+    }
+    env_list.push("RUSTC_WRAPPER=${self_exe}")
+    env_list.push("RFB_CAS_DIR=${cas_dir}")
+    env_list.push("CARGO_INCREMENTAL=0")
+    env_list.push("MALLOC_ARENA_MAX=2")
+    if smart_jobs > 0u64 {
+        env_list.push("CARGO_BUILD_JOBS=${smart_jobs}")
+    }
+    if !rustflags.is_empty() {
+        env_list.push("RUSTFLAGS=${rustflags}")
+    }
+    env_list
+}
+
+fn cmd_cargo(subcmd: str, args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let t0 = std.sys.Clock.now()
+    let cas_dir = default_cas_dir()
+    let fast_dev = false
+    let use_fast_linker = true
+    let cargo_args: Vec<str> = [subcmd.clone()]
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--cas" && i + 1u64 < args.len() {
+            cas_dir = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--fast-dev" {
+            fast_dev = true
+            i += 1u64
+        } else if a == "--no-fast-linker" {
+            use_fast_linker = false
+            i += 1u64
+        } else {
+            cargo_args.push(a.clone())
+            i += 1u64
+        }
+    }
+
+    ensure_cas_dirs(cas_dir)
+    let hits_before = file_len(std.path.join(cas_dir, "hits.log"))
+    let misses_before = file_len(std.path.join(cas_dir, "misses.log"))
+
+    let self_exe = try { std.sys.Process.self_path()? }
+        catch { std.sys.IoError { .. } => "rfb-blood" }
+    let ram_cfg = ram_config_from_env()
+    let (total_mb, avail_mb) = read_mem_mb()
+    let slots = allowed_slots(ram_cfg)
+
+    let rustflags = std.sys.Env.var("RUSTFLAGS") ?? ""
+    let linker_name = "default-ld"
+    if use_fast_linker {
+        let choice = detect_fast_linker()
+        linker_name = choice.name
+        if !choice.flags.is_empty() {
+            if !rustflags.is_empty() {
+                rustflags = "${rustflags} ${choice.flags}"
+            } else {
+                rustflags = choice.flags
+            }
+        }
+    }
+    let is_release = subcmd == "bench"
+    let user_set_jobs = false
+    let ci: u64 = 1u64
+    while ci < cargo_args.len() {
+        let ca = cargo_args[ci]
+        if ca == "--release" || ca == "-r" {
+            is_release = true
+        }
+        if ca == "-j" || ca == "--jobs" || ca.starts_with("-j") {
+            user_set_jobs = true
+        }
+        ci += 1u64
+    }
+    let smart_jobs: u64 = 0u64
+    if !is_release {
+        let dbg_flag = if fast_dev { "-C debuginfo=0" } else { "-C debuginfo=line-tables-only" }
+        if !rustflags.is_empty() {
+            rustflags = "${rustflags} ${dbg_flag}"
+        } else {
+            rustflags = dbg_flag
+        }
+        if !user_set_jobs {
+            let cap: u64 = if fast_dev { 4u64 } else { 6u64 }
+            smart_jobs = if slots < cap { slots } else { cap }
+            if smart_jobs < 1u64 { smart_jobs = 1u64 }
+        }
+    }
+
+    let env_list = build_child_env(self_exe, cas_dir, rustflags, smart_jobs)
+    let cmd = std.sys.Command {
+        program: "cargo",
+        args: cargo_args,
+        cwd: "",
+        env: .Some(env_list),
+        stdout: std.sys.Stream.Inherit,
+        stderr: std.sys.Stream.Inherit,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    let status = try {
+        exit_code(std.sys.Process.run_status(cmd)?.status)
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("rfb-blood: failed to start cargo")
+            1u8
+        }
+    }
+
+    let hits = file_len(std.path.join(cas_dir, "hits.log")) - hits_before
+    let misses = file_len(std.path.join(cas_dir, "misses.log")) - misses_before
+    let elapsed_ms = (std.sys.Clock.now() - t0) / 1000000u64
+    std.sys.Stdio.eprintln(
+        "[rfb-blood] ${subcmd} exit=${status} time_ms=${elapsed_ms} hits=${hits} misses=${misses} linker=${linker_name} ram_avail_mb=${avail_mb}/${total_mb} ram_slots=${slots}"
+    )
+    status
+}
+
+fn cmd_stats(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let dirs = args.clone()
+    if dirs.is_empty() {
+        dirs.push(default_cas_dir())
+    }
+    let st = compute_disk_stats(dirs)
+    let saved_x10: u64 = if st.logical_bytes > 0u64 {
+        (((st.logical_bytes - st.physical_bytes) * 1000u64) + (st.logical_bytes / 2u64)) / st.logical_bytes
+    } else {
+        0u64
+    }
+    let pct_int = saved_x10 / 10u64
+    let pct_frac = saved_x10 % 10u64
+    write_line("logical_bytes=${st.logical_bytes} physical_bytes=${st.physical_bytes} saved_pct=${pct_int}.${pct_frac} files=${st.files} unique_inodes=${st.unique_inodes}")
+}
+
+fn cmd_gc(args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let cas_dir = if args.len() >= 2u64 && args[0u64] == "--cas" {
+        args[1u64].clone()
+    } else {
+        default_cas_dir()
+    }
+    let _ = try { std.sys.Fs.remove_tree(cas_dir)?; true }
+        catch { std.sys.IoError { .. } => false }
+    ensure_cas_dirs(cas_dir)
+    write_line("cleared ${cas_dir}")
+}
+
+fn cmd_bench_hash(args: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("usage: rfb-blood bench-hash <dir> [rounds]")
+        std.sys.Process.exit(1u8)
+        return
+    }
+    let dir = args[0u64]
+    let rounds: u64 = if args.len() >= 2u64 {
+        try { std.num.parse_u64(args[1u64])? }
+        catch { std.Malformed { .. } => 5u64, std.Overflow { .. } => 5u64 }
+    } else {
+        5u64
+    }
+    let files: Vec<str> = []
+    collect_all_files(dir, mut files)
+    files.sort()
+
+    let t0 = std.sys.Clock.now()
+    let total_bytes: u64 = 0u64
+    let last_hex = ""
+    let r: u64 = 0u64
+    while r < rounds {
+        let fi: u64 = 0u64
+        while fi < files.len() {
+            let f = files[fi]
+            let data = try { std.sys.Fs.read(f)? }
+                catch { std.sys.IoError { .. } => [] }
+            total_bytes += data.len()
+            last_hex = hash_bytes(data.view_of())
+            fi += 1u64
+        }
+        r += 1u64
+    }
+    let elapsed_us = (std.sys.Clock.now() - t0) / 1000u64
+    let ms_whole = elapsed_us / 1000u64
+    let ms_frac = (elapsed_us % 1000u64) / 10u64
+    let frac_str = if ms_frac < 10u64 { "0${ms_frac}" } else { "${ms_frac}" }
+    let prefix = if last_hex.len() >= 16u64 { last_hex[0u64..16u64].clone() } else { last_hex }
+    write_line("lang=blood files=${files.len()} rounds=${rounds} total_bytes=${total_bytes} time_ms=${ms_whole}.${frac_str} digest_prefix=${prefix}")
+}
+
+fn collect_all_files(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? }
+        catch { std.sys.IoError { .. } => return }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let full = std.path.join(dir, e.name)
+        if e.kind == std.sys.FileKind.Dir {
+            collect_all_files(full, mut out)
+        } else if e.kind == std.sys.FileKind.File {
+            out.push(full)
+        }
+        i += 1u64
+    }
+}
+
+fn file_len(p: str) -> u64 needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(p)?.len } catch { std.sys.IoError { .. } => 0u64 }
+}
+
+fn write_line(s: str) needs { std.sys.Stdio } {
+    let _ = try { std.sys.Stdio.write_out(std.bytes.of_str("${s}\n").view_of())?; true }
+        catch { std.sys.IoError { .. } => false }
+}
+
+fn print_usage() needs { std.sys.Stdio } {
+    write_line("rfb-blood: Fast Rust Builder POC (Blood)")
+    write_line("  rfb-blood build [--cas DIR] [--fast-dev] [--no-fast-linker] [cargo args...]")
+    write_line("  rfb-blood bench [--cas DIR] [--no-fast-linker] [cargo bench args...]")
+    write_line("  rfb-blood stats [dirs...]")
+    write_line("  rfb-blood gc [--cas DIR]")
+    write_line("  rfb-blood bench-hash <dir> [rounds]")
+}

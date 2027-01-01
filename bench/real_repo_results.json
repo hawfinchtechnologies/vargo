@@ -1,0 +1,76 @@
+{
+  "repo": "BurntSushi/ripgrep",
+  "crate_count": 62,
+  "debug": {
+    "vanilla_cargo": {
+      "cold_s": 4.261,
+      "peak_rss_mb": 2049.7,
+      "target_mb": 383.24,
+      "rg_version": "ripgrep 16.0.0 (rev 496a9db8af)"
+    },
+    "rust_poc": {
+      "cold_s": 3.674,
+      "cold_rss_mb": 2128.6,
+      "cold_misses": 39,
+      "linker": "wild",
+      "warm_clean_s": 0.25,
+      "warm_rss_mb": 1403.4,
+      "warm_hits": 39,
+      "warm_misses": 0,
+      "target_plus_cas_phys_mb": 252.49
+    },
+    "blood_poc": {
+      "cold_s": 3.544,
+      "cold_rss_mb": 2475.9,
+      "cold_misses": 39,
+      "linker": "wild",
+      "warm_clean_s": 0.228,
+      "warm_rss_mb": 1346.2,
+      "warm_hits": 39,
+      "warm_misses": 0,
+      "target_plus_cas_phys_mb": 252.49
+    }
+  },
+  "release": {
+    "vanilla_cargo": {
+      "cold_s": 5.767,
+      "peak_rss_mb": 2152.6,
+      "target_mb": 206.81,
+      "rg_version": "ripgrep 16.0.0 (rev 496a9db8af)"
+    },
+    "rust_poc": {
+      "cold_s": 5.595,
+      "cold_rss_mb": 2320.1,
+      "cold_misses": 39,
+      "linker": "wild",
+      "warm_clean_s": 0.231,
+      "warm_rss_mb": 1506.5,
+      "warm_hits": 39,
+      "warm_misses": 0,
+      "target_plus_cas_phys_mb": 206.8
+    },
+    "blood_poc": {
+      "cold_s": 5.696,
+      "cold_rss_mb": 2673.0,
+      "cold_misses": 39,
+      "linker": "wild",
+      "warm_clean_s": 0.272,
+      "warm_rss_mb": 1314.9,
+      "warm_hits": 39,
+      "warm_misses": 0,
+      "target_plus_cas_phys_mb": 206.8
+    }
+  },
+  "disk_dedup_3x": {
+    "logical_mb": 1100.44,
+    "physical_mb": 357.95,
+    "saved_pct": 67.5
+  },
+  "ram_guard_release": {
+    "unbounded_peak_rss_mb": 2272.8,
+    "unbounded_s": 5.343,
+    "guarded_2slots_peak_rss_mb": 1503.7,
+    "guarded_2slots_s": 8.27,
+    "rss_reduction_pct": 33.8
+  }
+}

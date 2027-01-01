@@ -1,0 +1,31 @@
+site_name: Vargo Documentation
+site_description: Fast, memory-safe, disk-efficient Cargo build accelerator
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.sections
+    - navigation.instant
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+exclude_docs: |
+  ../docs-internal/*
+  ../STEERING.md
+nav:
+  - Overview: index.md
+  - Getting Started:
+      - Installation: getting-started/install.md
+  - Glossary: glossary.md

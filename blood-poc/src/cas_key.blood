@@ -1,0 +1,346 @@
+namespace rfb
+
+pub struct CacheKeyInfo {
+    pub key: str,
+    pub out_dir: str,
+    pub crate_name: str,
+    pub extra_filename: str,
+}
+
+pub struct DiskStats {
+    pub logical_bytes: u64,
+    pub physical_bytes: u64,
+    pub files: u64,
+    pub unique_inodes: u64,
+}
+
+pub fn hex32(digest: [u8; 64]) -> str {
+    let chars = std.bytes.of_str("0123456789abcdef")
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    let i: u64 = 0u64
+    while i < 32u64 {
+        let b = digest[i]
+        let hi = (b >> 4u8).to_u64()
+        let lo = (b & 15u8).to_u64()
+        out.push_byte(chars[hi])
+        out.push_byte(chars[lo])
+        i += 1u64
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+pub fn hash_bytes(data: [u8]) -> str {
+    let h = std.crypto.Blake2b.new()
+    h.update(data)
+    hex32(h.finish())
+}
+
+pub fn hash_str(s: str) -> str {
+    let v = std.bytes.of_str(s)
+    hash_bytes(v.view_of())
+}
+
+pub fn hash_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let data = try { std.sys.Fs.read(path)? }
+        catch { std.sys.IoError { .. } => return .None }
+    .Some(hash_bytes(data.view_of()))
+}
+
+fn push_u64_le_hash(mut h: std.crypto.Blake2b, v: u64) {
+    let b = std.bytes.Bytes.with_capacity(8u64)
+    b.push_u64_le(v)
+    h.update(b.view_of())
+}
+
+fn hash_update_str(mut h: std.crypto.Blake2b, s: str) {
+    let v = std.bytes.of_str(s)
+    h.update(v.view_of())
+}
+
+fn hash_update_nul(mut h: std.crypto.Blake2b) {
+    let b = std.bytes.Bytes.with_capacity(1u64)
+    b.push_byte(0u8)
+    h.update(b.view_of())
+}
+
+pub fn path_basename(p: str) -> str {
+    let parts = p.split("/")
+    if parts.is_empty() {
+        return p.clone()
+    }
+    parts[parts.len() - 1u64].clone()
+}
+
+pub fn rustc_version_id(cas_dir: str, rustc: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let stamp = try {
+        let st = std.sys.Fs.stat(rustc)?
+        let sec = st.modified.ns / 1000000000i64
+        "${rustc}:${st.len}:${sec}"
+    } catch {
+        std.sys.IoError { .. } => rustc.clone(),
+    }
+    let sh = hash_str(stamp)
+    let prefix = if sh.len() >= 16u64 { sh[0u64..16u64].clone() } else { sh }
+    let ver_file = std.path.join(cas_dir, "ver_${prefix}.txt")
+    let cached = try { std.sys.Fs.read_text(ver_file)? }
+        catch {
+            std.sys.IoError { .. } => "",
+            std.Malformed { .. } => "",
+        }
+    if !cached.is_empty() {
+        return cached
+    }
+    let cmd = std.sys.Command {
+        program: rustc.clone(),
+        args: ["-vV"],
+        cwd: "",
+        env: .None,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    let out = try { std.sys.Process.run_status(cmd)?.stdout }
+        catch { std.sys.IoError { .. } => "" }
+    if !out.is_empty() {
+        let raw = std.bytes.of_str(out)
+        let _ = write_fast(ver_file, raw.view_of())
+    }
+    out
+}
+
+pub fn compute_cache_key(cas_dir: str, rustc: str, args: Vec<str>) -> Option<CacheKeyInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let out_dir = ""
+    let crate_name = ""
+    let extra_filename = ""
+    let src_file = ""
+
+    let h = std.crypto.Blake2b.new()
+    hash_update_str(mut h, "rfb-v1\n")
+    hash_update_str(mut h, rustc_version_id(cas_dir, rustc))
+    hash_update_nul(mut h)
+
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--out-dir" && i + 1u64 < args.len() {
+            out_dir = args[i + 1u64].clone()
+            i += 2u64
+            continue
+        }
+        if a == "-L" && i + 1u64 < args.len() {
+            i += 2u64
+            continue
+        }
+        if a == "-C" && i + 1u64 < args.len() {
+            let v = args[i + 1u64]
+            if v.starts_with("incremental=") {
+                i += 2u64
+                continue
+            }
+            if v.starts_with("extra-filename=") {
+                extra_filename = v[15u64..v.len()].clone()
+            }
+            hash_update_str(mut h, "-C")
+            hash_update_nul(mut h)
+            hash_update_str(mut h, v)
+            hash_update_nul(mut h)
+            i += 2u64
+            continue
+        }
+        if a == "--crate-name" && i + 1u64 < args.len() {
+            crate_name = args[i + 1u64].clone()
+            hash_update_str(mut h, "--crate-name")
+            hash_update_nul(mut h)
+            hash_update_str(mut h, crate_name)
+            hash_update_nul(mut h)
+            i += 2u64
+            continue
+        }
+        if a == "--extern" && i + 1u64 < args.len() {
+            let spec = args[i + 1u64]
+            hash_update_str(mut h, "--extern")
+            hash_update_nul(mut h)
+            let eq_idx = try { spec.find("=")? } catch { std.NotFound => spec.len() }
+            if eq_idx < spec.len() {
+                let ename = spec[0u64..eq_idx].clone()
+                let epath = spec[eq_idx + 1u64..spec.len()].clone()
+                hash_update_str(mut h, ename)
+                hash_update_str(mut h, "=")
+                match hash_file(epath) {
+                    .Some(fh) => hash_update_str(mut h, fh),
+                    .None => hash_update_str(mut h, epath),
+                }
+            } else {
+                hash_update_str(mut h, spec)
+            }
+            hash_update_nul(mut h)
+            i += 2u64
+            continue
+        }
+        if a.ends_with(".rs") && !a.starts_with("-") {
+            src_file = a.clone()
+            hash_update_str(mut h, "SRC")
+            hash_update_nul(mut h)
+            i += 1u64
+            continue
+        }
+        hash_update_str(mut h, a)
+        hash_update_nul(mut h)
+        i += 1u64
+    }
+
+    if out_dir.is_empty() || crate_name.is_empty() || src_file.is_empty() {
+        return .None
+    }
+
+    let rs_files: Vec<str> = []
+    let parent = try { std.path.parent(src_file)? } catch { std.NotFound => "" }
+    if !parent.is_empty() {
+        collect_rs_files(parent, mut rs_files)
+    }
+    if rs_files.is_empty() {
+        rs_files.push(src_file.clone())
+    }
+    rs_files.sort()
+
+    let fi: u64 = 0u64
+    while fi < rs_files.len() {
+        let fpath = rs_files[fi]
+        let fdata = try { std.sys.Fs.read(fpath)? }
+            catch { std.sys.IoError { .. } => [] }
+        hash_update_str(mut h, path_basename(fpath))
+        hash_update_nul(mut h)
+        push_u64_le_hash(mut h, fdata.len())
+        h.update(fdata.view_of())
+        hash_update_nul(mut h)
+        fi += 1u64
+    }
+
+    let env_all = std.sys.Env.vars()
+    let env_lines: Vec<str> = []
+    let ei: u64 = 0u64
+    while ei < env_all.len() {
+        let (ek, ev) = env_all[ei]
+        if ek.starts_with("CARGO_PKG_") || ek == "CARGO_CRATE_NAME" || ek == "CARGO_BIN_NAME" || ek == "CARGO_PRIMARY_PACKAGE" {
+            env_lines.push("${ek}=${ev}")
+        }
+        ei += 1u64
+    }
+    env_lines.sort()
+    let ej: u64 = 0u64
+    while ej < env_lines.len() {
+        hash_update_str(mut h, env_lines[ej])
+        hash_update_nul(mut h)
+        ej += 1u64
+    }
+
+    match std.sys.Env.var("OUT_DIR") {
+        .Some(od) => {
+            if !od.is_empty() {
+                let gen_files: Vec<str> = []
+                collect_any_files(od, mut gen_files)
+                gen_files.sort()
+                let gi: u64 = 0u64
+                while gi < gen_files.len() {
+                    let gpath = gen_files[gi]
+                    let gdata = try { std.sys.Fs.read(gpath)? } catch { std.sys.IoError { .. } => [] }
+                    hash_update_str(mut h, "OUT")
+                    hash_update_nul(mut h)
+                    hash_update_str(mut h, std.path.relative(od, gpath))
+                    hash_update_nul(mut h)
+                    push_u64_le_hash(mut h, gdata.len())
+                    h.update(gdata.view_of())
+                    hash_update_nul(mut h)
+                    gi += 1u64
+                }
+            }
+        }
+        .None => {}
+    }
+
+    .Some(CacheKeyInfo {
+        key: hex32(h.finish()),
+        out_dir: out_dir,
+        crate_name: crate_name,
+        extra_filename: extra_filename,
+    })
+}
+
+fn collect_any_files(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let full = std.path.join(dir, e.name)
+        if e.kind == std.sys.FileKind.Dir {
+            collect_any_files(full, mut out)
+        } else if e.kind == std.sys.FileKind.File {
+            out.push(full)
+        }
+        i += 1u64
+    }
+}
+
+fn collect_rs_files(dir: str, mut out: Vec<str>) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? }
+        catch { std.sys.IoError { .. } => return }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let full = std.path.join(dir, e.name)
+        if e.kind == std.sys.FileKind.Dir {
+            collect_rs_files(full, mut out)
+        } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".rs") {
+            out.push(full)
+        }
+        i += 1u64
+    }
+}
+
+pub fn compute_disk_stats(dirs: Vec<str>) -> DiskStats needs { std.sys.Fs } {
+    let seen: Set<str> = Set.new()
+    let logical: u64 = 0u64
+    let physical: u64 = 0u64
+    let files: u64 = 0u64
+    let i: u64 = 0u64
+    while i < dirs.len() {
+        walk_disk_stats(dirs[i], mut seen, mut logical, mut physical, mut files)
+        i += 1u64
+    }
+    DiskStats {
+        logical_bytes: logical,
+        physical_bytes: physical,
+        files: files,
+        unique_inodes: seen.len(),
+    }
+}
+
+fn walk_disk_stats(
+    dir: str,
+    mut seen: Set<str>,
+    mut logical: u64,
+    mut physical: u64,
+    mut files: u64,
+) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? }
+        catch { std.sys.IoError { .. } => return }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let full = std.path.join(dir, e.name)
+        if e.kind == std.sys.FileKind.Dir {
+            walk_disk_stats(full, mut seen, mut logical, mut physical, mut files)
+        } else if e.kind == std.sys.FileKind.File {
+            let st = try { std.sys.Fs.lstat(full)? }
+                catch { std.sys.IoError { .. } => { i += 1u64; continue } }
+            files += 1u64
+            logical += st.len
+            let key = "${st.dev}:${st.inode}"
+            if seen.insert(move key) {
+                physical += st.len
+            }
+        }
+        i += 1u64
+    }
+}
